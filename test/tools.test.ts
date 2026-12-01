@@ -54,6 +54,7 @@ describe("tool registry", () => {
         "list_report_users",
         "list_saved_replies",
         "list_tags",
+        "move_conversation",
         "productivity_report",
         "remove_note",
         "remove_tag",

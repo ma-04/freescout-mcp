@@ -218,6 +218,17 @@ describe("HTTP transport: sessions", () => {
     ]);
   });
 
+  it("move_conversation is on by default and off with moveEnabled:false; no header can enable it", async () => {
+    const hdr = { "X-FreeScout-Cookie": fs.mintLoggedInCookie(), "X-FreeScout-Move-Enabled": "1" };
+    let names = (await (await connect(hdr)).client.listTools()).tools.map((t) => t.name);
+    expect(names).toContain("move_conversation");
+    await app.close();
+    await start({ moveEnabled: false });
+    names = (await (await connect(hdr)).client.listTools()).tools.map((t) => t.name);
+    expect(names).not.toContain("move_conversation");
+    expect(names).toContain("close_conversation");
+  });
+
   it("forward_conversation exists only when the server was started with an allow-list; no header can enable it", async () => {
     const hdr = { "X-FreeScout-Cookie": fs.mintLoggedInCookie(), "X-FreeScout-Forward-Allow": "@evil.example", "X-Forward-Allow": "@evil.example" };
     let names = (await (await connect(hdr)).client.listTools()).tools.map((t) => t.name);

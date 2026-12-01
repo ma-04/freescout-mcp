@@ -469,12 +469,14 @@ detectable from the page. A conversation without a customer has no sidebar and i
 - `action=conversation_change_status` with any status other than `3` (closed), see §5.4: no reopen, pending, spam or
   `not_spam`.
 - `GET /conversation/undo-reply/{thread_id}/{token}` reverts a just-sent reply to a draft (only within the undo timeout).
+- `action=conversation_move` from anything but the pinned form of §5.8 (`{action, conversation_id, mailbox_id}`, never
+  `mailbox_email`), and only to a mailbox the Move dialog offers. Moved out of the "out of scope" list on 2026-12-01.
 - `action=delete_thread` from anything but the pinned form of §5.6 (`{action, thread_id}` only, built and asserted by
   `buildDeleteThreadForm`/`assertDeleteThreadForm`, and only after the MCP has checked the thread is the logged-in
   agent's own plain note on the named conversation). Moved out of the "out of scope" list below on 2026-11-04.
 - Also out of scope: `conversation_change_user`, `star_conversation`,
   `delete_conversation*`, `restore_conversation`, `save_edit_thread`, `bulk_*`, `empty_folder`,
-  `conversation_move`, `conversation_merge`, `conversation_change_customer`, `update_subject`, `follow`/`unfollow`,
+  `conversation_merge`, `conversation_change_customer`, `update_subject`, `follow`/`unfollow`,
   `retry_send`, `save_after_send`.
 
 Full list of `ajax()` actions: `conversation_change_user`, `conversation_change_status`, `send_reply`, `save_draft`,
@@ -729,6 +731,35 @@ Known limits: send mode needs an English UI (the `-1` assignee option must read 
 draft mode reads only form names/values and works in any language. `parseCreateForm` was checked against the captured
 draft-conversation page `docs/fixtures/conversation-13-new-draft.html` (stored status 1, Send form preselecting 2);
 `GET /mailbox/{id}/new-ticket` was not captured (from source). Not exercised live.
+
+### 5.8 Move a conversation: `action=conversation_move` (`move_conversation`, 2026-12-01)
+Source: `ConversationsController::ajax()` case `conversation_move`, `ajaxHtmlMoveConv()`,
+`Conversation::moveToMailbox()`, `public/js/main.js` (read from the demo container source, 2026-12-01).
+
+| Field | Value |
+|---|---|
+| `action` | `conversation_move` |
+| `conversation_id` | one conversation id |
+| `mailbox_id` | target mailbox id. The UI also sends `mailbox_email` (free text, wins over `mailbox_id` when set) and `folder_id` (only shapes the redirect); the MCP sends neither |
+
+Server checks (HTTP 200 `{"status":"error","msg":…}`): `Conversation not found`; `Not enough permissions`
+(`can('update', $conversation)` and access to the conversation's **current** mailbox); `Mailbox not found`. There is
+**no check on the target mailbox**: when the user cannot see it, FreeScout moves anyway and answers a `redirect_url`
+back to the old mailbox. So the MCP restricts targets to the Move dialog's list: `GET
+/conversation/ajax-html/move_conv?conversation_id=N` renders `select.move-conv-mailbox-id option[value=id]` with text
+`Name &nbsp;(email)` for `$user->mailboxesCanView()` minus the current mailbox (404 unknown id, 403 no view access).
+
+`moveToMailbox`: if the assignee cannot view the target, the conversation is unassigned (logged as a lineitem); if the
+assignee is still not among the target's users, it is assigned to the mover. Indirect folders (starred etc.) follow,
+`orig_mailbox_id` meta is kept, a `ACTION_TYPE_MOVED_FROM_MAILBOX` lineitem is added, counters are updated, and
+`UserMovedConversation` fires (user notifications only; nothing to the customer). Status is not touched.
+
+What the MCP does (`moveConversation`): GET the conversation (fresh token), refuse a draft conversation, return
+`already_in_mailbox` without posting when it is already there, refuse moving into a `FREESCOUT_REPLY_MAILBOXES` mailbox
+from outside the list (when replies are on), read the Move dialog and refuse a mailbox it does not offer (and refuse if
+the dialog shows the conversation was moved meanwhile), POST the pinned form (`assertMoveForm`), re-read: the mailbox must be the target, new threads may only be
+lineitems (or an inbound customer email). An assignee change is reported (`assignee_changed`, `warning`), as is a status change. A
+failure after the POST without FreeScout's own error envelope is reported as `POSSIBLY MOVED:`.
 
 ---
 

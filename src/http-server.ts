@@ -62,6 +62,8 @@ export interface HttpServerOptions {
    * Counts only together with `reply.enabled`. Shared by every session; no request header can set it.
    */
   createSend?: boolean;
+  /** Parsed FREESCOUT_MOVE_ENABLED from the server environment (default: on, so move_conversation is registered). */
+  moveEnabled?: boolean;
   fetchImpl?: typeof fetch;
   logger?: Logger;
   now?: () => number;
@@ -120,6 +122,7 @@ export function createMcpHttpServer(opts: HttpServerOptions): McpHttpServer {
     mailboxes: Object.freeze([...(opts.reply?.mailboxes ?? [])]) as number[],
   });
   const createSend = opts.createSend === true && reply.enabled;
+  const moveEnabled = opts.moveEnabled !== false;
   let pending = 0;
 
   const forget = (id: string, why: string): Entry | undefined => {
@@ -160,7 +163,7 @@ export function createMcpHttpServer(opts: HttpServerOptions): McpHttpServer {
       now,
     });
     const server = new McpServer({ name: "freescout-mcp", version: VERSION });
-    registerTools(server, { client: new FreeScoutClient(session), forwardAllow, statsDelayMs: opts.statsDelayMs, reply, createSend });
+    registerTools(server, { client: new FreeScoutClient(session), forwardAllow, statsDelayMs: opts.statsDelayMs, reply, createSend, moveEnabled });
     const transport: StreamableHTTPServerTransport = new StreamableHTTPServerTransport({
       sessionIdGenerator: () => randomUUID(),
       enableJsonResponse: true,

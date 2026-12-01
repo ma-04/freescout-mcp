@@ -20,4 +20,6 @@ export interface ToolContext {
    * may send (send=true) only when this is true and `reply.enabled`. Absent = draft-only.
    */
   createSend?: boolean;
+  /** FREESCOUT_MOVE_ENABLED (server environment only): move_conversation is registered unless this is false. Absent = on. */
+  moveEnabled?: boolean;
 }

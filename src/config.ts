@@ -30,6 +30,8 @@ export interface BaseConfig {
    * may then send (send=true); otherwise it only creates drafts. Server environment only. Optional (= off).
    */
   createSend?: boolean;
+  /** FREESCOUT_MOVE_ENABLED, parsed: move_conversation is registered unless this is false. Default on. Optional (= on). */
+  moveEnabled?: boolean;
 }
 
 /** stdio mode: one FreeScout identity, taken from the environment. */
@@ -82,7 +84,27 @@ export function loadBaseConfig(env: NodeJS.ProcessEnv = process.env): BaseConfig
     statsDelayMs: nonNegativeInt(env.FREESCOUT_STATS_DELAY_MS, DEFAULT_STATS_DELAY_MS),
     reply,
     createSend: loadCreateSend(env, reply),
+    moveEnabled: parseMoveEnabled(env),
   };
+}
+
+/**
+ * FREESCOUT_MOVE_ENABLED: unset/empty/`1`/`true` = move_conversation is registered (the default); `0`/`false` = it is
+ * not. Anything else (case-insensitive) throws, so a typo cannot be mistaken for either state.
+ */
+export function parseMoveEnabled(env: { FREESCOUT_MOVE_ENABLED?: string }): boolean {
+  const raw = (env.FREESCOUT_MOVE_ENABLED ?? "").trim();
+  if (!raw || /^(1|true)$/i.test(raw)) return true;
+  if (/^(0|false)$/i.test(raw)) return false;
+  throw new Error(
+    `FREESCOUT_MOVE_ENABLED: invalid value ${JSON.stringify(raw)}. Set it to 0 (or false) to disable move_conversation; ` +
+      "leave it unset (or 1/true) to keep it enabled.",
+  );
+}
+
+/** One line for the startup log. */
+export function describeMove(enabled: boolean): string {
+  return enabled ? "move_conversation enabled (FREESCOUT_MOVE_ENABLED=0 disables it)" : "move_conversation disabled (FREESCOUT_MOVE_ENABLED=0)";
 }
 
 function loadReplyGate(env: NodeJS.ProcessEnv): ReplyGate {

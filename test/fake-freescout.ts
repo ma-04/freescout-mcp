@@ -120,6 +120,20 @@ export class FakeFreeScout {
     statusAddsMessage?: boolean;
     forwardAddsMessage?: boolean;
     forwardReassigns?: number;
+    /** conversation_move answers success but changes nothing. */
+    moveNoop?: boolean;
+    /** conversation_move also stores a message thread. */
+    moveAddsMessage?: boolean;
+    /** conversation_move sets this assignee (FreeScout: -1 when the assignee has no access, or the mover). */
+    moveSetsAssignee?: number;
+    /** conversation_move also sets this status (a teammate's concurrent change). */
+    moveSetsStatus?: number;
+    /** A teammate moves the conversation to this mailbox right before the Move dialog is read. */
+    teammateMovesBeforeDialog?: number;
+    /** Perform the move, then drop the connection without answering. */
+    moveDropsConnection?: boolean;
+    /** After a move, conversation page GETs answer HTTP 403 (the target hides it from this user). */
+    rereadForbiddenAfterMove?: boolean;
     /** conversation_change_status answers success but changes nothing. */
     statusNoop?: boolean;
     /** conversation_change_status also assigns the conversation to this user id. */
@@ -223,6 +237,13 @@ export class FakeFreeScout {
    */
   showOriginal = new Map<number, string>();
   showOriginalStatus?: number;
+  /** Mailboxes the Move dialog (GET ajax-html/move_conv) offers; the conversation's own mailbox is left out, like FreeScout. */
+  moveMailboxes: Array<{ id: number; name: string; email: string }> = [
+    { id: 1, name: "Support", email: "support@fake.example" },
+    { id: 2, name: "Sales", email: "sales@fake.example" },
+  ];
+  /** Every conversation_move POST that reached the simulation, as raw [key, value] pairs (without _token). */
+  movePosts: Array<Array<[string, string]>> = [];
   private nextThreadId = 1000;
 
   /** Add a conversation to the simulation (defaults: active, assigned to user 7, one customer thread). */
@@ -355,6 +376,27 @@ export class FakeFreeScout {
     return [200, { status: "success", msg: "" }];
   }
 
+  /** conversation_move (ConversationsController::ajax, abridged: no target-mailbox access check, like FreeScout). */
+  private moveAjax(form: URLSearchParams): [number, unknown] {
+    this.movePosts.push([...form.entries()].filter(([k]) => k !== "_token"));
+    const id = Number(form.get("conversation_id"));
+    const conv = this.convs.get(id);
+    if (!conv) return [200, { status: "error", msg: "Conversation not found" }];
+    if (id === 10) return [200, { status: "error", msg: "Not enough permissions" }];
+    const mailbox = Number(form.get("mailbox_id"));
+    if (!mailbox) return [200, { status: "error", msg: "Mailbox not found" }];
+    if (this.misbehave.moveNoop) return [200, { status: "success", msg: "" }];
+    if (this.misbehave.moveSetsStatus !== undefined) conv.status = this.misbehave.moveSetsStatus;
+    if (this.misbehave.moveSetsAssignee !== undefined) {
+      conv.assignee_id = this.misbehave.moveSetsAssignee;
+      conv.threads.push({ type: "lineitem", body: "You assigned to Anyone" });
+    }
+    conv.mailbox_id = mailbox;
+    conv.threads.push({ type: "lineitem", body: "You moved conversation from another mailbox" });
+    if (this.misbehave.moveAddsMessage) conv.threads.push({ id: this.nextThreadId++, type: "message", body: "oops", to: [conv.customer_email] });
+    return [200, { status: "success", msg: "" }];
+  }
+
   /** POST /conversation/ajax against the simulated conversations. Null = not simulated (legacy reply). */
   private convAjax(form: URLSearchParams): [number, unknown] | null {
     const action = form.get("action");
@@ -362,6 +404,7 @@ export class FakeFreeScout {
     if (action === "load_draft") return this.loadDraft(form);
     if ((action === "send_reply" || action === "save_draft") && form.get("is_create") && !form.get("conversation_id")) return this.createAjax(form);
     if (action === "save_draft" && this.convs.get(Number(form.get("conversation_id")))?.draft) return this.draftConvAjax(form);
+    if (action === "conversation_move") return this.moveAjax(form);
     if (action !== "conversation_change_status" && action !== "send_reply") return null;
     const id = Number(form.get("conversation_id"));
     const conv = this.convs.get(id);
@@ -741,6 +784,11 @@ export class FakeFreeScout {
           req.socket.destroy();
           return;
         }
+        if (sim && this.misbehave.moveDropsConnection && form.get("action") === "conversation_move") {
+          this.misbehave.moveDropsConnection = false;
+          req.socket.destroy();
+          return;
+        }
         if (sim && this.misbehave.replyDropsConnection && form.get("action") === "send_reply" && !form.get("is_note") && !form.get("subtype")) {
           this.misbehave.replyDropsConnection = false;
           req.socket.destroy();
@@ -748,6 +796,17 @@ export class FakeFreeScout {
         }
         if (sim) return json(...sim);
         return json(200, { status: "success", action: form.get("action") });
+      }
+      case "GET /conversation/ajax-html/move_conv": {
+        if (!sess.authed) return redirect("/login");
+        const conv = this.convs.get(Number(url.searchParams.get("conversation_id")));
+        if (!conv) return send(404, "<h1>Not Found</h1>");
+        if (this.misbehave.teammateMovesBeforeDialog !== undefined) conv.mailbox_id = this.misbehave.teammateMovesBeforeDialog;
+        const options = this.moveMailboxes
+          .filter((mb) => mb.id !== conv.mailbox_id)
+          .map((mb) => `<option value="${mb.id}">${esc(mb.name)} &nbsp;(${esc(mb.email)})</option>`)
+          .join("");
+        return send(200, `<div class="form-group"><label>Select Mailbox</label><select type="text" class="form-control input-md move-conv-mailbox-id">${options}</select><input type="text" class="form-control move-conv-mailbox-email" /></div>`);
       }
       case "GET /conversation/ajax-html/show_original": {
         if (!sess.authed) {
@@ -769,6 +828,7 @@ export class FakeFreeScout {
         const conv = m && req.method === "GET" ? this.convs.get(Number(m[1])) : undefined;
         if (conv) {
           if (!sess.authed) return redirect("/login");
+          if (this.misbehave.rereadForbiddenAfterMove && this.movePosts.length) return send(403, "<h1>This action is unauthorized.</h1>");
           if (this.misbehave.rereadFailsAfterForward && this.forwards.length) {
             this.misbehave.rereadFailsAfterForward = false;
             return send(502, "Bad Gateway");
