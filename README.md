@@ -22,7 +22,12 @@ installs Node.js if needed, adds the server to Claude Code and Claude Desktop, a
 Restart Claude Desktop afterwards.
 
 - Settings live in `.env`; edit it or delete it and rerun.
-- Auto-update: set `FREESCOUT_AUTO_UPDATE=0` in `.env` to turn it off.
+- Auto-update: set `FREESCOUT_AUTO_UPDATE=0` in `.env` to turn it off. On start it applies the last background fetch
+  (fast-forward only, clean tree) and starts a new one when the last is older than `FREESCOUT_UPDATE_INTERVAL_HOURS`
+  (default `6`), so updates land on the next start.
+- `FREESCOUT_MCP_NAME` (default `freescout`) is the server name it registers in Claude Code and Claude Desktop.
+- `FREESCOUT_ENV_FILE` (environment only) points the script at another `.env`. It is not saved into the Claude configs,
+  so a server Claude launches still reads the repo's `.env`; use a separate clone for a second account.
 - macOS "Operation not permitted": don't keep the repo in `~/Desktop`, `~/Documents` or `~/Downloads`.
 - Other modes: `run-local.sh http` ([HTTP mode](#http-mode)), `dev`, `dev:http`.
 
@@ -518,6 +523,12 @@ DEMO_SSH=user@host DEMO_DOMAIN=freescout.example.com demo/reset.sh
 FREESCOUT_URL=https://... FREESCOUT_USER=... FREESCOUT_PASSWORD=... [FREESCOUT_DEMO_SSH=user@host] npm test
 ```
 
+Extra test-only opt-ins (demo only) for the tools that send or create: `FREESCOUT_REPLY_LIVE_TEST=1` runs the
+`send_reply` live tests (**emails the demo customer**), and `FREESCOUT_CREATE_LIVE_TEST=1` creates a draft conversation
+in Support. Together with `FREESCOUT_CREATE_LIVE_TEST=1` (not on its own), `FREESCOUT_CREATE_SEND_LIVE_TEST=1` also
+**sends** one new conversation to `FREESCOUT_CREATE_LIVE_TO` (default `mcp-live-test@example.com`), with Cc
+`cc-live@example.com` and Bcc `bcc-live@example.com`.
+
 Layout:
 
 ```
@@ -528,19 +539,24 @@ src/
   config.ts     env parsing (stdio and HTTP mode)
   session.ts    cookie jar, manual redirects, logged-out detection, login + retry, CSRF, ajaxPost
   client.ts     FreeScoutClient: getHtml() (cheerio), ajaxPost(), whoami()
-  operations.ts tool logic (fetch + parse), incl. the note/draft/tag/status/forward form guards and search filters
+  operations.ts tool logic (fetch + parse), incl. every write form guard (note, draft, tag, status, delete, move, forward, reply, create) and search filters
   stats.ts      ticket_volume: date buckets, caps, serial filtered searches
+  waiting.ts    waiting_conversations: folder pages oldest first, customers waiting longer than N hours
   reports.ts    Reports module: availability, assertReportForm, the one /reports/ajax POST, productivity/satisfaction/conversations/time tracking, agent_stats, list_report_users
   dates.ts      strict YYYY-MM-DD validation, UTC date arithmetic, calendar buckets (days, ISO/Sunday weeks, months)
   forward-allow.ts FREESCOUT_FORWARD_ALLOW parsing and recipient matching
   reply-gate.ts FREESCOUT_REPLY_ENABLED / FREESCOUT_REPLY_MAILBOXES / FREESCOUT_CREATE_SEND parsing
   ajax.ts       FreeScout ajax envelope check ({status, msg})
-  parsers/      cheerio parsers: dashboard/sidebar, conversation tables, conversation page, customer, search filters, Reports module
+  parsers/      cheerio parsers: dashboard/sidebar, conversation tables, conversation page, customer, mailbox, search filters, Show Original (get_original_email), Reports module
   cookies.ts    Cookie header parser
   html.ts       csrf meta / login form detection
   log.ts        stderr logger + redaction (reference-counted pinned secrets)
   errors.ts     AuthError, PermissionError, FreeScoutError
+  version.ts    server version reported in initialize
   tools/        one file per MCP tool, registered in tools/index.ts
+scripts/
+  run-local.sh      setup, .env, auto-update, Claude config, run (stdio/http/dev)
+  sanitize-har.mjs  strips secrets from a browser HAR before sharing it (docs/reports-capture.md)
 test/
   fake-freescout.ts   minimal Laravel-like auth server for unit tests (plus simulated conversations for close/forward, GET /search and the Reports module)
   unit.test.ts             session layer
@@ -549,6 +565,12 @@ test/
   write-ops.test.ts        add_note / save_draft guards with a stub client
   tags.test.ts             list_tags, add_tag, remove_tag, assertTagForm, assertTagRemoveForm, tag form on the wire
   remove-note.test.ts      remove_note: own-note checks, refusals before any POST, assertDeleteThreadForm, verification
+  read-ops.test.ts         list/search/get_customer parsing and thread capping with a stub client
+  waiting.test.ts          waiting_conversations (folder pages, oldest first) and customer_history
+  original-email.test.ts   get_original_email: Show Original parsing, header selection, errors
+  create-conversation.test.ts create_conversation: gate parsing, form guard, draft and send mode on the fake
+  move-conversation.test.ts move_conversation: pinned form, FREESCOUT_MOVE_ENABLED, Move dialog, refusals, POSSIBLY MOVED
+  sanitize-har.test.ts     scripts/sanitize-har.mjs end to end
   tools.test.ts            tool registry (send_reply only with the reply gate; forward only with an allow-list), error mapping, structuredContent
   status-forward.test.ts   close_conversation / forward_conversation guards, allow-list, wire forms on the fake
   send-reply.test.ts       send_reply: gate parsing, assertReplyForm, refusals, wire forms (new reply, draft), DANGER / POSSIBLY SENT on the fake
