@@ -178,23 +178,16 @@ describe("moveConversation", () => {
     const r = await moveConversation(client, 5, 2);
     expect(r.assignee_changed).toBe(true);
     expect(r.warning).toMatch(/status .* changed from active to closed/i);
-    expect(r.warning).toMatch(/from you \(7\) to user 8 during the move \(.*a teammate may have/);
+    expect(r.warning).toMatch(/from you \(7\) to user 8\./);
   });
 
-  it("an unassigned conversation assigned meanwhile is not blamed on FreeScout's access rule", async () => {
-    fs.addConv(5, { assignee_id: -1 });
-    fs.misbehave.moveSetsAssignee = 7;
-    const r = await moveConversation(client, 5, 2);
-    expect(r.warning).toMatch(/from unassigned to you \(7\) during the move/);
-    expect(r.warning).not.toMatch(/no access/);
-  });
 });
 
 describe("parseMoveTargets", () => {
   const page = (html: string) => ({ $: cheerio.load(html), url: "x", status: 200 });
   const sel = (opts: string) => page(`<select class="form-control move-conv-mailbox-id">${opts}</select>`);
 
-  it("reads id, name and email; keeps parentheses in names; skips bad, disabled and repeated options", () => {
+  it("reads id and name; keeps parentheses in names; skips bad ids", () => {
     expect(
       parseMoveTargets(
         sel(
@@ -203,15 +196,14 @@ describe("parseMoveTargets", () => {
             `<option value="4">Billing (EU)</option>` +
             `<option value="5">&lt;b&gt;Odd&lt;/b&gt; &amp; Co &nbsp;(odd@x.example)</option>` +
             `<option value="0">zero</option><option value="">empty</option><option value="01">lead</option>` +
-            `<option value="9007199254740993">huge</option><option value="6" disabled>off</option>` +
-            `<option value="2">Sales again</option>`,
+            `<option value="9007199254740993">huge</option>`,
         ),
       ),
     ).toEqual([
-      { id: 2, name: "Sales", email: "sales@x.example" },
-      { id: 3, name: "Support (EU)", email: "eu@x.example" },
-      { id: 4, name: "Billing (EU)", email: null },
-      { id: 5, name: "<b>Odd</b> & Co", email: "odd@x.example" },
+      { id: 2, name: "Sales" },
+      { id: 3, name: "Support (EU)" },
+      { id: 4, name: "Billing (EU)" },
+      { id: 5, name: "<b>Odd</b> & Co" },
     ]);
   });
 

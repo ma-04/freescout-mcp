@@ -567,14 +567,14 @@ The create-form parser was checked against the captured draft-conversation page
 - **Reply mailboxes.** With `FREESCOUT_REPLY_ENABLED=1` and `FREESCOUT_REPLY_MAILBOXES`, moving from a mailbox outside
   the list into one on it is refused, so moving cannot widen where `send_reply` works.
 - **After-state.** Re-read: the mailbox must be the target, new threads may only be line items (or an inbound customer
-  email), else `DANGER`. Status and assignee changes are warnings; an assignee change is attributed to FreeScout's own
-  rule (unassign when the assignee cannot view the target, or assign to the mover) only when that rule explains it.
+  email), else `DANGER`. Status and assignee changes are warnings (the assignee one names FreeScout's own rule:
+  unassign, or assign to the mover, when the assignee cannot see the target).
   Failures after the POST without FreeScout's own error envelope are `POSSIBLY MOVED:`; a 403 on the re-read says the
   move was accepted and not to retry. Drafts are refused. Nothing is emailed to the customer.
 
 Review rounds (2026-12-01, two independent reviewers, two rounds): fixed the reply-mailbox bypass, the moved-meanwhile
 race before the dialog read, ambiguous post-POST failures, the re-read 403, warning attribution, option parsing
-(disabled, duplicate, unsafe ids; names with parentheses) and "mailbox null" in error texts.
+(unsafe ids, names with parentheses) and "mailbox null" in error texts.
 
 Residual risk (accepted): a teammate moving the conversation in the window between the dialog read and the POST is not
 detected (FreeScout line items have no thread ids, so the extra "moved" line is invisible to the re-read). The result

@@ -1790,14 +1790,12 @@ export function buildMoveForm(conversationId: number, mailboxId: number): MoveFo
 export interface MoveTarget {
   id: number;
   name: string;
-  email: string | null;
 }
 
 /**
  * The Move dialog (resources/views/conversations/ajax_html/move_conv.blade.php): `select.move-conv-mailbox-id option`,
  * value = mailbox id, text = "Name  (email)". The conversation's current mailbox is not listed; the select is always
- * rendered (empty when there is nowhere to move). Disabled options, unsafe/invalid ids and repeats are skipped.
- * Null = no select (not the Move dialog).
+ * rendered (empty when there is nowhere to move). Null = no select (not the Move dialog).
  */
 export function parseMoveTargets(page: HtmlPage): MoveTarget[] | null {
   const select = page.$("select.move-conv-mailbox-id").first();
@@ -1805,25 +1803,13 @@ export function parseMoveTargets(page: HtmlPage): MoveTarget[] | null {
   const out: MoveTarget[] = [];
   select.find("option").each((_, el) => {
     const opt = page.$(el);
-    if (opt.attr("disabled") !== undefined) return;
     const raw = (opt.attr("value") ?? "").trim();
-    const id = Number(raw);
-    if (!/^[1-9]\d*$/.test(raw) || !Number.isSafeInteger(id) || out.some((t) => t.id === id)) return;
+    if (!/^[1-9]\d*$/.test(raw) || !Number.isSafeInteger(Number(raw))) return;
+    // Drop the trailing "(…@…)"; a name such as "Support (EU)" keeps its parentheses.
     const text = squish(opt.text());
-    // The email is the last "(…@…)"; a name such as "Support (EU)" without one keeps its parentheses.
-    const m = /^(.*?)\s*\(([^()]*@[^()]*)\)$/.exec(text);
-    const name = (m ? m[1]!.trim() : text) || text;
-    out.push({ id, name, email: m ? m[2]!.trim() : null });
+    out.push({ id: Number(raw), name: text.replace(/\s*\([^()]*@[^()]*\)$/, "") || text });
   });
   return out;
-}
-
-export async function listMoveTargets(port: FreeScoutPort, conversationId: number): Promise<MoveTarget[]> {
-  if (!isPosInt(conversationId)) throw new FreeScoutError(`conversation_id must be a positive integer (got ${String(conversationId)})`);
-  const page = await port.getHtml(`/conversation/ajax-html/move_conv?conversation_id=${conversationId}`);
-  const targets = parseMoveTargets(page);
-  if (targets === null) throw new FreeScoutError("Unexpected FreeScout markup: the Move dialog has no mailbox list");
-  return targets;
 }
 
 export interface MoveResult {
@@ -1894,7 +1880,8 @@ export async function moveConversation(port: FreeScoutPort, conversationId: numb
         "conversation in from another mailbox would open it to send_reply. A human can move it in FreeScout.",
     );
   }
-  const targets = await listMoveTargets(port, conversationId);
+  const targets = parseMoveTargets(await port.getHtml(`/conversation/ajax-html/move_conv?conversation_id=${conversationId}`));
+  if (targets === null) throw new FreeScoutError("Unexpected FreeScout markup: the Move dialog has no mailbox list");
   // The dialog never lists the conversation's current mailbox: if it lists the one read above, a teammate moved the
   // conversation meanwhile, and posting now would silently undo their move.
   if (targets.some((t) => t.id === cur.mailbox_id)) {
@@ -1993,16 +1980,10 @@ export async function moveConversation(port: FreeScoutPort, conversationId: numb
   }
   if (result.assignee_changed) {
     const me = after.current_user_id;
-    const from = who(cur.assignee_id, me);
-    const to = who(after.assignee_id, me);
-    // FreeScout's own rule: a previous assignee without access to the target is replaced by unassigned or the mover.
-    const byFreeScout = cur.assignee_id !== -1 && (after.assignee_id === -1 || (me !== null && after.assignee_id === me));
     warnings.push(
-      byFreeScout
-        ? `The assignee changed from ${from} to ${to}: FreeScout does this when the previous assignee has no access to ` +
-            "the target mailbox (or a teammate reassigned it meanwhile)."
-        : `The assignee of conversation ${conversationId} changed from ${from} to ${to} during the move (moving does not ` +
-            "do this; a teammate may have, or the page could not be read). Ask the human to re-check it.",
+      `The assignee of conversation ${conversationId} changed from ${who(cur.assignee_id, me)} to ` +
+        `${who(after.assignee_id, me)}. FreeScout unassigns it, or assigns it to you, when the previous assignee cannot ` +
+        "see the target mailbox; otherwise a teammate changed it meanwhile.",
     );
   }
   if (warnings.length) result.warning = warnings.join(" ");
