@@ -23,7 +23,8 @@ Restart Claude Desktop afterwards.
 
 - Settings live in `.env`; edit it or delete it and rerun.
 - Auto-update: set `FREESCOUT_AUTO_UPDATE=0` in `.env` to turn it off. On start it applies the last background fetch
-  (fast-forward only, clean tree) and fetches again every `FREESCOUT_UPDATE_INTERVAL_HOURS` (default `6`).
+  (fast-forward only, clean tree) and starts a new one when the last is older than `FREESCOUT_UPDATE_INTERVAL_HOURS`
+  (default `6`), so updates land on the next start.
 - `FREESCOUT_MCP_NAME` (default `freescout`) is the server name it registers in Claude Code and Claude Desktop.
 - `FREESCOUT_ENV_FILE` (environment only) points the script at another `.env`. It is not saved into the Claude configs,
   so a server Claude launches still reads the repo's `.env`; use a separate clone for a second account.
