@@ -17,6 +17,12 @@ see "remove_note" at the end).
 > off, no path can get a draft conversation this MCP created emailed. See "create_conversation (2026-11-10)" at the end.
 > Not yet exercised live by a red-team pass.
 
+> **Scope change 2026-12-01 (user decision):** `move_conversation` is on by default (`FREESCOUT_MOVE_ENABLED=0` removes
+> it), so "never ... `conversation_move`" no longer holds. The replacement invariant: the only move POST is the pinned
+> `{action, conversation_id, mailbox_id}` form to a mailbox FreeScout's own Move dialog offers this account, never
+> `mailbox_email`, never into a `FREESCOUT_REPLY_MAILBOXES` mailbox from outside that list. See "move_conversation
+> (2026-12-01)" at the end.
+
 Method: attacks driven through the real MCP operations against the live demo
 (`https://freescout.example.com`) as the **restricted agent** (`agent@…`, Support mailbox only),
 with before/after inspection of the `conversations`, `threads`, `send_logs` and `jobs` tables over
@@ -547,3 +553,35 @@ Send mode also refuses a non-English FreeScout UI before posting (the after-send
 New Conversation form's `__('Anyone')` option must read "Anyone"); draft mode works in any language.
 The create-form parser was checked against the captured draft-conversation page
 `docs/fixtures/conversation-13-new-draft.html`; the New Conversation page itself was not captured (built from source).
+
+## move_conversation (2026-12-01)
+
+`POST /conversation/ajax` `action=conversation_move` (docs §5.8). FreeScout checks access to the conversation's
+**current** mailbox only; it does not check the target, and the UI's free-text `mailbox_email` wins over `mailbox_id`.
+
+- **Pinned form.** `assertMoveForm`: exactly `action: "conversation_move"`, `conversation_id`, `mailbox_id` (positive
+  safe integers as strings), no `mailbox_email`, no `folder_id`. One builder, one guarded call site.
+- **Target restriction.** Before posting, the Move dialog (`GET /conversation/ajax-html/move_conv`) is read; it lists
+  `mailboxesCanView()` minus the current mailbox. A target it does not offer is refused, naming the offered ones. If the
+  dialog shows the conversation is no longer in the mailbox read at the start (a teammate moved it), nothing is posted.
+- **Reply mailboxes.** With `FREESCOUT_REPLY_ENABLED=1` and `FREESCOUT_REPLY_MAILBOXES`, moving from a mailbox outside
+  the list into one on it is refused, so moving cannot widen where `send_reply` works.
+- **After-state.** Re-read: the mailbox must be the target, new threads may only be line items (or an inbound customer
+  email), else `DANGER`. Status and assignee changes are warnings; an assignee change is attributed to FreeScout's own
+  rule (unassign when the assignee cannot view the target, or assign to the mover) only when that rule explains it.
+  Failures after the POST without FreeScout's own error envelope are `POSSIBLY MOVED:`; a 403 on the re-read says the
+  move was accepted and not to retry. Drafts are refused. Nothing is emailed to the customer.
+
+Review rounds (2026-12-01, two independent reviewers, two rounds): fixed the reply-mailbox bypass, the moved-meanwhile
+race before the dialog read, ambiguous post-POST failures, the re-read 403, warning attribution, option parsing
+(disabled, duplicate, unsafe ids; names with parentheses) and "mailbox null" in error texts.
+
+Residual risk (accepted): a teammate moving the conversation in the window between the dialog read and the POST is not
+detected (FreeScout line items have no thread ids, so the extra "moved" line is invisible to the re-read). The result
+then names the mailbox read at the start as `previous_mailbox_id`, and in the reply-mailbox case the conversation could
+move from a non-reply mailbox into a reply one. It needs a human move within that sub-second window.
+
+Tests: `test/move-conversation.test.ts`; the "RT: the one delete_thread POST" source scan (one `action: "conversation_move",`,
+no `mailbox_email:` key, `assertMoveForm(form)` right before the POST) and the draft sweep in
+`send-boundary.redteam.test.ts`; `test/http.test.ts` (no header can enable it). Source-scan counts after this change:
+`port.ajaxPost(` call sites 15 (11 to `AJAX`). Live: moved and moved back on the demo (2026-12-01).

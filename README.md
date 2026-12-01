@@ -45,7 +45,7 @@ All configuration comes from environment variables (see `.env.example`):
 | `FREESCOUT_LOG_LEVEL` | no | `debug`/`info`/`warn`/`error` (stderr), default `info` |
 | `FREESCOUT_FORWARD_ALLOW` | no | Enables `forward_conversation`. Comma- or space-separated exact addresses (`ops@example.com`) and/or domains (`@example.com`, that exact domain only, no subdomains). Unset or empty: the tool is not registered at all. A malformed entry stops the server at startup. See [Forwarding](#security-model) |
 | `FREESCOUT_REPLY_ENABLED` | no | Set to `1` (or `true`) to enable `send_reply`, which **emails the customer**. Unset, empty, `0` or `false`: the tool is not registered at all. Any other value stops the server at startup. See [Customer replies](#security-model) |
-| `FREESCOUT_REPLY_MAILBOXES` | no | Only with `FREESCOUT_REPLY_ENABLED`: comma- or space-separated mailbox ids replies are limited to (e.g. `1,3`). Unset or empty: every mailbox the account can reply in. A malformed entry (`*`, `all`, names) or a value with no ids (`,`) stops the server at startup; set without `FREESCOUT_REPLY_ENABLED` it only logs a warning. Also limits `create_conversation`'s send mode |
+| `FREESCOUT_REPLY_MAILBOXES` | no | Only with `FREESCOUT_REPLY_ENABLED`: comma- or space-separated mailbox ids replies are limited to (e.g. `1,3`). Unset or empty: every mailbox the account can reply in. A malformed entry (`*`, `all`, names) or a value with no ids (`,`) stops the server at startup; set without `FREESCOUT_REPLY_ENABLED` it only logs a warning. Also limits `create_conversation`'s send mode, and `move_conversation` refuses moving a conversation into one of these mailboxes from outside the list |
 | `FREESCOUT_CREATE_SEND` | no | Set to `1` (or `true`), **together with `FREESCOUT_REPLY_ENABLED=1`**, to let `create_conversation` **send** new conversations (`send=true`) to any address. Unset, empty, `0` or `false`: `create_conversation` only creates drafts and `send=true` is refused. Set without `FREESCOUT_REPLY_ENABLED` it stays off and logs a warning. Any other value stops the server at startup. Existing installs (even with replies on) are unchanged |
 | `FREESCOUT_MOVE_ENABLED` | no | `move_conversation` is **on by default**. Set to `0` (or `false`) to not register it. Unset, empty, `1` or `true`: on. Any other value stops the server at startup |
 
@@ -382,8 +382,8 @@ restricted agent, plus offline regression suites in `test/redteam/`). Verdict: n
 - **Moving is pinned.** `move_conversation` posts only `{action:'conversation_move', conversation_id, mailbox_id}`
   (`assertMoveForm`: exact keys, single integer ids; never `mailbox_email`). FreeScout does not check the target
   mailbox itself, so the MCP first reads the Move dialog (`GET /conversation/ajax-html/move_conv`) and refuses any
-  mailbox it does not offer. It never moves a conversation into a `FREESCOUT_REPLY_MAILBOXES` mailbox from outside
-  that list. Afterwards the conversation must be in the target mailbox with only status lines added.
+  mailbox it does not offer. With `FREESCOUT_REPLY_ENABLED=1`, it never moves a conversation into a
+  `FREESCOUT_REPLY_MAILBOXES` mailbox from outside that list. Afterwards the conversation must be in the target mailbox with only status lines added.
 - **Tag writes are pinned too.** `add_tag` posts only `{action:'add', tag_names:[…], conversation_id}` with a single
   integer id (`assertTagForm`: exact keys, 1 to 10 trimmed names, no commas or duplicates), and re-reads the
   conversation to check that no earlier tag vanished. `remove_tag` posts only `{action:'remove', tag_name, conversation_id}`

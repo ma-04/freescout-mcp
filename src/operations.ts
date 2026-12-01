@@ -1955,16 +1955,17 @@ export async function moveConversation(port: FreeScoutPort, conversationId: numb
   const fresh = after.threads.filter((t) => t.thread_id !== null && !known.has(t.thread_id));
   // Moving logs status lines only (moved / maybe unassigned). A new customer thread is an inbound email meanwhile.
   const wrong = fresh.filter((t) => t.type !== "lineitem" && t.type !== "customer");
+  const nowIn = after.mailbox_id === null ? "an unknown mailbox (could not be read)" : `mailbox ${after.mailbox_id}`;
   if (wrong.length) {
     throw new FreeScoutError(
       `DANGER: after move_conversation, conversation ${conversationId} has new thread(s) ` +
         `${wrong.map((t) => `${t.thread_id}:${t.type}`).join(", ")}; moving must only add a status line (a teammate may ` +
-        `have written meanwhile). The conversation is in mailbox ${after.mailbox_id}. A human must check it in FreeScout.`,
+        `have written meanwhile). The conversation is in ${nowIn}. A human must check it in FreeScout.`,
     );
   }
   if (after.mailbox_id !== mailboxId) {
     throw new FreeScoutError(
-      `FreeScout accepted move_conversation but conversation ${conversationId} is in mailbox ${after.mailbox_id} afterwards ` +
+      `FreeScout accepted move_conversation but conversation ${conversationId} is in ${nowIn} afterwards ` +
         `(expected ${mailboxId}). Check the conversation in the UI.`,
     );
   }
@@ -1986,7 +1987,7 @@ export async function moveConversation(port: FreeScoutPort, conversationId: numb
     warnings.push(
       after.status_value === null
         ? `The status of conversation ${conversationId} could not be read after the move; check it in FreeScout.`
-        : `The status of conversation ${conversationId} changed from ${before.status} to ${after.status} during the move ` +
+        : `The status of conversation ${conversationId} changed from ${before.status ?? cur.status_value} to ${after.status ?? after.status_value} during the move ` +
             "(moving does not change it; a teammate may have). Ask the human to re-check it.",
     );
   }
