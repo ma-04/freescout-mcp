@@ -8,7 +8,7 @@ Layout on the server:
 
 ```
 ~/freescout-mcp/
-  .env                 chmod 600: MCP_TOKEN, FREESCOUT_URL, BIND_IP, MCP_PORT, optional FREESCOUT_FORWARD_ALLOW, FREESCOUT_REPLY_ENABLED/_MAILBOXES, FREESCOUT_CREATE_SEND (see .env.example)
+  .env                 chmod 600: MCP_TOKEN, FREESCOUT_URL, BIND_IP, MCP_PORT, optional FREESCOUT_FORWARD_ALLOW, FREESCOUT_REPLY_ENABLED/_MAILBOXES, FREESCOUT_CREATE_SEND, FREESCOUT_MOVE_ENABLED (see .env.example)
   docker-compose.yml   copy of deploy/docker-compose.yml
   src-tree/            rsync'd working tree (no .git, node_modules, dist, .env*); the image is built from it
 ```
@@ -151,3 +151,6 @@ redacted tool errors, never cookies, passwords or the bearer token. Set `FREESCO
 - `create_conversation` is always registered and by default only creates draft conversations (nothing is emailed).
   `FREESCOUT_CREATE_SEND=1` together with `FREESCOUT_REPLY_ENABLED=1` lets every session **send** new conversations to
   any address (limited by `FREESCOUT_REPLY_MAILBOXES`). Clients cannot change it; the startup log says which mode is on.
+- `move_conversation` is registered by default for every session (only to mailboxes the user can view in FreeScout's
+  Move dialog). `FREESCOUT_MOVE_ENABLED=0` in `.env` removes it. Clients cannot change it; the startup log says whether
+  it is on.

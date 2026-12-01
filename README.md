@@ -24,8 +24,9 @@ Restart Claude Desktop afterwards.
 - Settings live in `.env`; edit it or delete it and rerun.
 - Auto-update: set `FREESCOUT_AUTO_UPDATE=0` in `.env` to turn it off. On start it applies the last background fetch
   (fast-forward only, clean tree) and fetches again every `FREESCOUT_UPDATE_INTERVAL_HOURS` (default `6`).
-- `FREESCOUT_MCP_NAME` (default `freescout`) is the server name it registers in Claude Code and Claude Desktop;
-  `FREESCOUT_ENV_FILE` (environment only) points it at another `.env`.
+- `FREESCOUT_MCP_NAME` (default `freescout`) is the server name it registers in Claude Code and Claude Desktop.
+- `FREESCOUT_ENV_FILE` (environment only) points the script at another `.env`. It is not saved into the Claude configs,
+  so a server Claude launches still reads the repo's `.env`; use a separate clone for a second account.
 - macOS "Operation not permitted": don't keep the repo in `~/Desktop`, `~/Documents` or `~/Downloads`.
 - Other modes: `run-local.sh http` ([HTTP mode](#http-mode)), `dev`, `dev:http`.
 
@@ -522,8 +523,10 @@ FREESCOUT_URL=https://... FREESCOUT_USER=... FREESCOUT_PASSWORD=... [FREESCOUT_D
 ```
 
 Extra test-only opt-ins (demo only) for the tools that send or create: `FREESCOUT_REPLY_LIVE_TEST=1` runs the
-`send_reply` live tests (**emails the demo customer**), `FREESCOUT_CREATE_LIVE_TEST=1` creates a draft conversation in
-Support, and `FREESCOUT_CREATE_SEND_LIVE_TEST=1` sends one new conversation to `FREESCOUT_CREATE_LIVE_TO`.
+`send_reply` live tests (**emails the demo customer**), and `FREESCOUT_CREATE_LIVE_TEST=1` creates a draft conversation
+in Support. Together with `FREESCOUT_CREATE_LIVE_TEST=1` (not on its own), `FREESCOUT_CREATE_SEND_LIVE_TEST=1` also
+**sends** one new conversation to `FREESCOUT_CREATE_LIVE_TO` (default `mcp-live-test@example.com`), with Cc
+`cc-live@example.com` and Bcc `bcc-live@example.com`.
 
 Layout:
 
@@ -535,7 +538,7 @@ src/
   config.ts     env parsing (stdio and HTTP mode)
   session.ts    cookie jar, manual redirects, logged-out detection, login + retry, CSRF, ajaxPost
   client.ts     FreeScoutClient: getHtml() (cheerio), ajaxPost(), whoami()
-  operations.ts tool logic (fetch + parse), incl. the note/draft/tag/status/forward form guards and search filters
+  operations.ts tool logic (fetch + parse), incl. every write form guard (note, draft, tag, status, delete, move, forward, reply, create) and search filters
   stats.ts      ticket_volume: date buckets, caps, serial filtered searches
   waiting.ts    waiting_conversations: folder pages oldest first, customers waiting longer than N hours
   reports.ts    Reports module: availability, assertReportForm, the one /reports/ajax POST, productivity/satisfaction/conversations/time tracking, agent_stats, list_report_users
@@ -543,7 +546,7 @@ src/
   forward-allow.ts FREESCOUT_FORWARD_ALLOW parsing and recipient matching
   reply-gate.ts FREESCOUT_REPLY_ENABLED / FREESCOUT_REPLY_MAILBOXES / FREESCOUT_CREATE_SEND parsing
   ajax.ts       FreeScout ajax envelope check ({status, msg})
-  parsers/      cheerio parsers: dashboard/sidebar, conversation tables, conversation page, customer, search filters, Reports module
+  parsers/      cheerio parsers: dashboard/sidebar, conversation tables, conversation page, customer, mailbox, search filters, Show Original (get_original_email), Reports module
   cookies.ts    Cookie header parser
   html.ts       csrf meta / login form detection
   log.ts        stderr logger + redaction (reference-counted pinned secrets)
