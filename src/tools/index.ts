@@ -17,6 +17,7 @@ import { registerListMailboxes } from "./list-mailboxes.js";
 import { registerListReportUsers } from "./list-report-users.js";
 import { registerListSavedReplies } from "./list-saved-replies.js";
 import { registerListTags } from "./list-tags.js";
+import { registerMoveConversation } from "./move-conversation.js";
 import { registerProductivityReport } from "./productivity-report.js";
 import { registerRemoveNote } from "./remove-note.js";
 import { registerRemoveTag } from "./remove-tag.js";
@@ -40,6 +41,8 @@ import { registerWhoami } from "./whoami.js";
  * create_conversation is always registered: by default it creates a DRAFT conversation (save_draft + is_create, nothing
  * emailed); it sends (send_reply + is_create, to/cc/bcc as given) only when ctx.createSend (FREESCOUT_CREATE_SEND=1 together
  * with FREESCOUT_REPLY_ENABLED=1), otherwise send=true is refused. Both forms are pinned (assertCreateForm).
+ * move_conversation (on by default; off with FREESCOUT_MOVE_ENABLED=0) posts only the pinned {action:'conversation_move',
+ * conversation_id, mailbox_id} form (assertMoveForm), and only to a mailbox FreeScout's Move dialog offers (never mailbox_email).
  * get_original_email is read-only (one GET of FreeScout's "Show Original" fragment for a thread).
  * list_tags, list_assignees, ticket_volume, waiting_conversations, customer_history and list_report_users are read-only (GET only). productivity_report and
  * satisfaction_report, conversations_report and time_tracking_report are read-only but send one report request per call (agent_stats one per bucket, paced), POST /reports/ajax, that only computes a report (assertReportForm; the session layer may retry it once after a CSRF refresh or re-login). Without FREESCOUT_REPLY_ENABLED there is no customer reply/send tool; there is no assign tool, and no reopen tool beyond send_reply's optional status.
@@ -79,6 +82,8 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
   if (ctx.forwardAllow.length > 0) registerForwardConversation(server, ctx);
   // Email to the customer: only when the server operator enabled it (server environment, never a request header).
   if (ctx.reply?.enabled === true) registerSendReply(server, ctx);
+  // Moving between mailboxes: on unless the operator set FREESCOUT_MOVE_ENABLED=0.
+  if (ctx.moveEnabled !== false) registerMoveConversation(server, ctx);
 }
 
 export type { ToolContext };

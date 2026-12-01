@@ -1755,6 +1755,242 @@ export async function closeConversation(port: FreeScoutPort, conversationId: num
 }
 
 // ---------------------------------------------------------------------------------------------
+// Move a conversation to another mailbox: action=conversation_move (§5.8). FreeScout's server side checks only that
+// the agent may update the conversation; it does NOT check the target mailbox. So the MCP only moves to a mailbox
+// offered by FreeScout's own Move dialog (GET ajax-html/move_conv: the mailboxes the agent can view), and never sends
+// `mailbox_email` (the dialog's free-text field, which would reach any mailbox by address).
+
+export type MoveForm = { action: "conversation_move"; conversation_id: string; mailbox_id: string };
+
+const MOVE_FORM_KEYS = ["action", "conversation_id", "mailbox_id"];
+
+/** Hard guard run right before the POST: exactly {action:'conversation_move', conversation_id, mailbox_id}. */
+export function assertMoveForm(form: unknown): asserts form is MoveForm {
+  if (!isPlainObject(form)) throw new FreeScoutError("Refusing to send move form (not a plain object)");
+  const problems: string[] = [];
+  const keys = Object.keys(form);
+  for (const k of keys) if (!MOVE_FORM_KEYS.includes(k)) problems.push(`unexpected field ${k}`);
+  for (const k of MOVE_FORM_KEYS) if (!keys.includes(k)) problems.push(`${k} missing`);
+  if (form.action !== "conversation_move") problems.push("action is not 'conversation_move'");
+  for (const k of ["conversation_id", "mailbox_id"]) {
+    const v = form[k];
+    if (typeof v !== "string" || !/^[1-9]\d*$/.test(v) || !Number.isSafeInteger(Number(v))) {
+      problems.push(`${k} is not a single positive integer string`);
+    }
+  }
+  if (problems.length) throw new FreeScoutError(`Refusing to send move form (${problems.join(", ")})`);
+}
+
+export function buildMoveForm(conversationId: number, mailboxId: number): MoveForm {
+  const form: MoveForm = { action: "conversation_move", conversation_id: String(conversationId), mailbox_id: String(mailboxId) };
+  assertMoveForm(form);
+  return form;
+}
+
+export interface MoveTarget {
+  id: number;
+  name: string;
+}
+
+/**
+ * The Move dialog (resources/views/conversations/ajax_html/move_conv.blade.php): `select.move-conv-mailbox-id option`,
+ * value = mailbox id, text = "Name  (email)". The conversation's current mailbox is not listed; the select is always
+ * rendered (empty when there is nowhere to move). Null = no select (not the Move dialog).
+ */
+export function parseMoveTargets(page: HtmlPage): MoveTarget[] | null {
+  const select = page.$("select.move-conv-mailbox-id").first();
+  if (!select.length) return null;
+  const out: MoveTarget[] = [];
+  select.find("option").each((_, el) => {
+    const opt = page.$(el);
+    const raw = (opt.attr("value") ?? "").trim();
+    if (!/^[1-9]\d*$/.test(raw) || !Number.isSafeInteger(Number(raw))) return;
+    // Drop the trailing "(…@…)"; a name such as "Support (EU)" keeps its parentheses.
+    const text = squish(opt.text());
+    out.push({ id: Number(raw), name: text.replace(/\s*\([^()]*@[^()]*\)$/, "") || text });
+  });
+  return out;
+}
+
+export interface MoveResult {
+  conversation_id: number;
+  number: number | null;
+  previous_mailbox_id: number;
+  previous_mailbox: string | null;
+  mailbox_id: number;
+  mailbox: string | null;
+  already_in_mailbox: boolean;
+  changed: boolean;
+  status: string | null;
+  previous_assignee_id: number;
+  assignee_id: number | null;
+  assignee: string | null;
+  /** True when the assignee differs afterwards (FreeScout unassigns, or assigns to the mover, when the assignee cannot see the target). */
+  assignee_changed: boolean;
+  thread_count: number;
+  warning?: string;
+}
+
+/** Prefix of a move error raised after the POST was dispatched, when FreeScout may have processed it. */
+export const POSSIBLY_MOVED = "POSSIBLY MOVED:";
+
+const who = (id: number | null, me: number | null): string =>
+  id === null ? "unknown (could not be read)" : id === -1 ? "unassigned" : me !== null && id === me ? `you (${id})` : `user ${id}`;
+
+/**
+ * Move one conversation to another mailbox the agent can view. Never emails the customer (FreeScout's
+ * UserMovedConversation only notifies users), never changes the status. FreeScout itself may change the assignee:
+ * to unassigned, or to the mover, when the current assignee has no access to the target mailbox.
+ *
+ * `gate` (FREESCOUT_REPLY_ENABLED / FREESCOUT_REPLY_MAILBOXES): when replies are limited to some mailboxes, a
+ * conversation from any other mailbox may not be moved into one of them (that would let send_reply reach its customer).
+ */
+export async function moveConversation(port: FreeScoutPort, conversationId: number, mailboxId: number, gate?: ReplyGate): Promise<MoveResult> {
+  if (!isPosInt(conversationId)) throw new FreeScoutError(`conversation_id must be a positive integer (got ${String(conversationId)})`);
+  if (!isPosInt(mailboxId)) throw new FreeScoutError(`mailbox_id must be a positive integer (got ${String(mailboxId)})`);
+  // Fresh page: mailbox, status, assignee, thread ids, draft check and (via Session) a fresh CSRF token.
+  const before = await getConversation(port, conversationId);
+  refuseDraftConversation(before, "move");
+  const cur = requireWritable(before);
+  const base = {
+    conversation_id: conversationId,
+    previous_mailbox_id: cur.mailbox_id,
+    previous_mailbox: before.mailbox_name,
+    previous_assignee_id: cur.assignee_id,
+  };
+  if (cur.mailbox_id === mailboxId) {
+    return {
+      ...base,
+      number: before.number,
+      mailbox_id: mailboxId,
+      mailbox: before.mailbox_name,
+      already_in_mailbox: true,
+      changed: false,
+      status: before.status,
+      assignee_id: before.assignee_id,
+      assignee: before.assignee,
+      assignee_changed: false,
+      thread_count: before.threads.length,
+    };
+  }
+  if (gate?.enabled && gate.mailboxes.length && !gate.mailboxes.includes(cur.mailbox_id) && gate.mailboxes.includes(mailboxId)) {
+    throw new FreeScoutError(
+      `Refusing to move conversation ${conversationId} from mailbox ${cur.mailbox_id} into mailbox ${mailboxId}: customer ` +
+        `replies are limited to mailbox(es) ${gate.mailboxes.join(", ")} (FREESCOUT_REPLY_MAILBOXES), and moving a ` +
+        "conversation in from another mailbox would open it to send_reply. A human can move it in FreeScout.",
+    );
+  }
+  const targets = parseMoveTargets(await port.getHtml(`/conversation/ajax-html/move_conv?conversation_id=${conversationId}`));
+  if (targets === null) throw new FreeScoutError("Unexpected FreeScout markup: the Move dialog has no mailbox list");
+  // The dialog never lists the conversation's current mailbox: if it lists the one read above, a teammate moved the
+  // conversation meanwhile, and posting now would silently undo their move.
+  if (targets.some((t) => t.id === cur.mailbox_id)) {
+    throw new FreeScoutError(
+      `Conversation ${conversationId} is no longer in mailbox ${cur.mailbox_id} (someone moved it while this call was ` +
+        "running). Nothing was changed; re-read it with get_conversation before deciding to move it again.",
+    );
+  }
+  const target = targets.find((t) => t.id === mailboxId);
+  if (!target) {
+    const offered = targets.map((t) => `${t.id} (${t.name})`).join(", ") || "none";
+    throw new FreeScoutError(
+      `Mailbox ${mailboxId} is not offered in FreeScout's Move dialog for conversation ${conversationId} (the mailboxes ` +
+        `this account can view, except the current one). Offered: ${offered}.`,
+    );
+  }
+  const known = new Set(before.threads.map((t) => t.thread_id).filter((x): x is number => x !== null));
+
+  const form = buildMoveForm(conversationId, mailboxId);
+  assertMoveForm(form);
+  // From here on FreeScout may have moved it. A failure without proof that FreeScout refused must say so.
+  const possiblyMoved = (e: unknown) =>
+    new FreeScoutError(
+      `${POSSIBLY_MOVED} conversation ${conversationId} may already have been moved to mailbox ${mailboxId}. Do not retry ` +
+        `blindly; re-read it with get_conversation first. (${e instanceof Error ? e.message : String(e)})`,
+    );
+  let res: AjaxEnvelope;
+  try {
+    res = await port.ajaxPost<AjaxEnvelope>(AJAX, form);
+  } catch (e) {
+    // 403 (PermissionError) and logged-out (AuthError) answers come from middleware before the controller runs.
+    if (e instanceof PermissionError || e instanceof AuthError) throw e;
+    throw possiblyMoved(e);
+  }
+  try {
+    checkAjax(res, "move_conversation");
+  } catch (e) {
+    // FreeScout's own {status:"error", msg} envelope is returned before anything is changed.
+    if (e instanceof PermissionError) throw e;
+    if (isPlainObject(res) && res.status === "error" && typeof res.msg === "string" && res.msg.trim()) throw e;
+    throw possiblyMoved(e);
+  }
+
+  let after: ParsedConversation;
+  try {
+    after = await getConversation(port, conversationId);
+  } catch (e) {
+    const why =
+      e instanceof PermissionError
+        ? "FreeScout now denies this account access to it (for example the target mailbox shows this user only the " +
+          "conversations assigned to them)"
+        : `it could not be re-read (${e instanceof Error ? e.message : String(e)})`;
+    throw new FreeScoutError(
+      `FreeScout accepted move_conversation (conversation ${conversationId} -> mailbox ${mailboxId}), but ${why}, so the ` +
+        "move could not be confirmed. Do not retry; check it in the FreeScout UI.",
+    );
+  }
+  const fresh = after.threads.filter((t) => t.thread_id !== null && !known.has(t.thread_id));
+  // Moving logs status lines only (moved / maybe unassigned). A new customer thread is an inbound email meanwhile.
+  const wrong = fresh.filter((t) => t.type !== "lineitem" && t.type !== "customer");
+  const nowIn = after.mailbox_id === null ? "an unknown mailbox (could not be read)" : `mailbox ${after.mailbox_id}`;
+  if (wrong.length) {
+    throw new FreeScoutError(
+      `DANGER: after move_conversation, conversation ${conversationId} has new thread(s) ` +
+        `${wrong.map((t) => `${t.thread_id}:${t.type}`).join(", ")}; moving must only add a status line (a teammate may ` +
+        `have written meanwhile). The conversation is in ${nowIn}. A human must check it in FreeScout.`,
+    );
+  }
+  if (after.mailbox_id !== mailboxId) {
+    throw new FreeScoutError(
+      `FreeScout accepted move_conversation but conversation ${conversationId} is in ${nowIn} afterwards ` +
+        `(expected ${mailboxId}). Check the conversation in the UI.`,
+    );
+  }
+  const result: MoveResult = {
+    ...base,
+    number: after.number,
+    mailbox_id: mailboxId,
+    mailbox: after.mailbox_name ?? (target.name || null),
+    already_in_mailbox: false,
+    changed: true,
+    status: after.status,
+    assignee_id: after.assignee_id,
+    assignee: after.assignee,
+    assignee_changed: after.assignee_id !== cur.assignee_id,
+    thread_count: after.threads.length,
+  };
+  const warnings: string[] = [];
+  if (after.status_value !== cur.status_value) {
+    warnings.push(
+      after.status_value === null
+        ? `The status of conversation ${conversationId} could not be read after the move; check it in FreeScout.`
+        : `The status of conversation ${conversationId} changed from ${before.status ?? cur.status_value} to ${after.status ?? after.status_value} during the move ` +
+            "(moving does not change it; a teammate may have). Ask the human to re-check it.",
+    );
+  }
+  if (result.assignee_changed) {
+    const me = after.current_user_id;
+    warnings.push(
+      `The assignee of conversation ${conversationId} changed from ${who(cur.assignee_id, me)} to ` +
+        `${who(after.assignee_id, me)}. FreeScout unassigns it, or assigns it to you, when the previous assignee cannot ` +
+        "see the target mailbox; otherwise a teammate changed it meanwhile.",
+    );
+  }
+  if (warnings.length) result.warning = warnings.join(" ");
+  return result;
+}
+
+// ---------------------------------------------------------------------------------------------
 // Forward a conversation to ONE allow-listed recipient (§5.5): send_reply + is_note=1 + subtype=1 + to_email[].
 // This is outbound email, so it is gated three times: the tool exists only when FREESCOUT_FORWARD_ALLOW is set,
 // the recipient must match it and must not be the conversation's customer, and the form is pinned and asserted.

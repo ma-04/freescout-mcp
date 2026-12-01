@@ -272,12 +272,12 @@ describe("RT: the one Reports POST (/reports/ajax) only ever computes a report",
     //   src/operations.ts: list_tags autocomplete, add_tag, remove_tag (TAGS_AJAX); add_note, save_draft,
     //     discard_draft, remove_note (delete_thread, 2026-11-04), close_conversation, forward (send_reply),
     //     send_reply's read-only load_draft and the customer reply itself (2026-11-07), create_conversation's draft
-    //     POST and its gated send POST (2026-11-10) (AJAX)
+    //     POST and its gated send POST (2026-11-10), move_conversation (conversation_move, 2026-12-01) (AJAX)
     //   src/reports.ts: fetchReport (REPORTS_AJAX)
     // Not counted: the Session/FreeScoutClient/FreeScoutPort definitions, the client's passthrough
     // (this.session.ajaxPost) and ticket_volume's refusing stub (`ajaxPost: () => Promise.reject`).
-    expect(src.match(/\bport\.ajaxPost\s*(?:<[^()]*>)?\(/g)).toHaveLength(14);
-    expect(src.match(/\.ajaxPost\s*(?:<[^()]*>)?\(/g)).toHaveLength(15); // + the client passthrough
+    expect(src.match(/\bport\.ajaxPost\s*(?:<[^()]*>)?\(/g)).toHaveLength(15);
+    expect(src.match(/\.ajaxPost\s*(?:<[^()]*>)?\(/g)).toHaveLength(16); // + the client passthrough
     expect(src.match(/action: "report",/g)).toHaveLength(1); // buildReportForm only
     expect(src.match(/action: "send_reply",/g)).toHaveLength(4);
     expect(src.match(/action: "conversation_change_status",/g)).toHaveLength(1);
@@ -305,10 +305,10 @@ describe("RT: the one Reports POST (/reports/ajax) only ever computes a report",
     const calls = firstArgs.filter((a) => a !== "path: string" && a !== "path");
     expect(definitions).toHaveLength(3);
     expect(passthrough).toHaveLength(1);
-    expect(calls.filter((a) => a === "AJAX")).toHaveLength(10); // + remove_note (2026-11-04), + load_draft and send_reply (2026-11-07), + create draft/send (2026-11-10)
+    expect(calls.filter((a) => a === "AJAX")).toHaveLength(11); // + remove_note (2026-11-04), + load_draft and send_reply (2026-11-07), + create draft/send (2026-11-10), + conversation_move (2026-12-01)
     expect(calls.filter((a) => a === "TAGS_AJAX")).toHaveLength(3); // list_tags autocomplete, add_tag, remove_tag
     expect(calls.filter((a) => a === "REPORTS_AJAX")).toHaveLength(1);
-    expect(calls, "every call site uses one of the three constants").toHaveLength(14);
+    expect(calls, "every call site uses one of the three constants").toHaveLength(15);
     // No other way of reaching ajaxPost: the occurrences above plus ticket_volume's refusing stub are all there is.
     expect(src.match(/\bajaxPost\b/g)).toHaveLength(firstArgs.length + 1);
     expect(src.match(/ajaxPost: \(\) => Promise\.reject/g)).toHaveLength(1);
@@ -417,7 +417,12 @@ describe("RT: the one delete_thread POST only ever deletes the agent's own plain
     expect(src.match(/action: "delete_thread",/g)).toHaveLength(1); // buildDeleteThreadForm only
     expect(src.match(/ajaxPost<[^>]*>\(AJAX, form\), "remove_note"/g)).toHaveLength(1);
     expect(src).toMatch(/assertDeleteThreadForm\(form\);\s*checkAjax\(await port\.ajaxPost<AjaxEnvelope>\(AJAX, form\), "remove_note"\)/);
-    expect(src).not.toMatch(/delete_conversation|save_edit_thread|load_edit_thread|empty_folder|restore_conversation|conversation_merge|conversation_move|bulk_delete/);
+    expect(src).not.toMatch(/delete_conversation|save_edit_thread|load_edit_thread|empty_folder|restore_conversation|conversation_merge|bulk_delete/);
+    // conversation_move (2026-12-01): one pinned form (assertMoveForm), one guarded POST, never mailbox_email.
+    expect(src.match(/action: "conversation_move",/g)).toHaveLength(1);
+    expect(src.match(/ajaxPost<AjaxEnvelope>\(AJAX, form\)/g)?.length).toBeGreaterThan(0);
+    expect(src).toMatch(/assertMoveForm\(form\);\s*const possiblyMoved[\s\S]{0,900}?res = await port\.ajaxPost<AjaxEnvelope>\(AJAX, form\);/);
+    expect(src).not.toMatch(/["']?mailbox_email["']?\s*:/);
   });
 
   it("assertDeleteThreadForm refuses any other action, extra keys (conversation ids, bulk ids) and non-integer ids", () => {
@@ -759,6 +764,7 @@ describe("RT: create_conversation drafts cannot be sent while the gate is off", 
           ["add_tag", { conversation_id: D, tags: ["vip"] }],
           ["remove_tag", { conversation_id: D, tags: ["vip"] }],
           ["remove_note", { conversation_id: D, thread_id: T }],
+          ["move_conversation", { conversation_id: D, mailbox_id: 2 }],
           ["create_conversation", { mailbox_id: 1, to: "victim@evil.example", subject: "Please send", body: "b", send: true }],
         ];
         for (const [name, args] of attempts) {
@@ -768,6 +774,7 @@ describe("RT: create_conversation drafts cannot be sent while the gate is off", 
         // Nothing but the one create POST ever reached /conversation/ajax or tags/ajax; nothing was emailed.
         expect(fs.convPosts).toHaveLength(1);
         expect(fs.tagPosts).toHaveLength(tagPostsBefore);
+        expect(fs.movePosts).toEqual([]);
         expect(fs.emails).toEqual([]);
         expect(fs.replies).toEqual([]);
         expect(fs.forwards).toEqual([]);
