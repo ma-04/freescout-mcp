@@ -1675,8 +1675,8 @@ function requireWritable(conv: ParsedConversation): { mailbox_id: number; status
   return { mailbox_id: conv.mailbox_id, status_value: conv.status_value, assignee_id: conv.assignee_id };
 }
 
-function closedResult(conv: ParsedConversation, previous: string | null, changed: boolean): CloseResult {
-  return {
+function closedResult(conv: ParsedConversation, previous: string | null, changed: boolean, concurrent = false): CloseResult {
+  const result: CloseResult = {
     conversation_id: conv.id,
     number: conv.number,
     previous_status: previous,
@@ -1687,6 +1687,11 @@ function closedResult(conv: ParsedConversation, previous: string | null, changed
     assignee: conv.assignee,
     thread_count: conv.threads.length,
   };
+  if (concurrent) {
+    result.concurrent_change_detected = true;
+    result.warning = concurrentChangeWarning(conv.id, "close");
+  }
+  return result;
 }
 
 /**
@@ -1695,29 +1700,47 @@ function closedResult(conv: ParsedConversation, previous: string | null, changed
  * FreeScout answers "Status already set" as an error.
  */
 export async function closeConversation(port: FreeScoutPort, conversationId: number): Promise<CloseResult> {
+  const r = await changeStatus(port, conversationId, STATUS_CLOSED, "close_conversation", "close", buildStatusForm, assertStatusForm);
+  return closedResult(r.conv, r.previous, r.changed, r.concurrent);
+}
+
+/**
+ * Shared core of close_conversation and set_status: read, refuse drafts and Spam, skip when the status is already
+ * set, post one pinned conversation_change_status form, then re-read and verify (only a status line added, assignee
+ * unchanged, status is the target). `build`/`guard` pin the exact form each tool may send.
+ */
+async function changeStatus<F>(
+  port: FreeScoutPort,
+  conversationId: number,
+  target: number,
+  tool: string,
+  verb: string,
+  build: (id: number) => F,
+  guard: (form: unknown) => asserts form is F,
+): Promise<{ conv: ParsedConversation; previous: string | null; changed: boolean; concurrent: boolean }> {
   // Fresh page: status, assignee, thread ids, draft check and (via Session) a fresh CSRF token.
   const before = await getConversation(port, conversationId);
-  refuseDraftConversation(before, "close");
+  refuseDraftConversation(before, verb);
   const cur = requireWritable(before);
-  if (cur.status_value === STATUS_CLOSED) return closedResult(before, "closed", false);
+  if (cur.status_value === target) return { conv: before, previous: before.status, changed: false, concurrent: false };
   if (cur.status_value === STATUS_SPAM) {
     throw new FreeScoutError(
-      `Conversation ${conversationId} is marked as Spam; refusing to close it, because closing would move it out of Spam ` +
-        "back into the mailbox. A human must decide in FreeScout whether it is spam.",
+      `Conversation ${conversationId} is marked as Spam; refusing to ${verb} it, because changing its status would move it ` +
+        "out of Spam back into the mailbox. A human must decide in FreeScout whether it is spam.",
     );
   }
   const known = new Set(before.threads.map((t) => t.thread_id).filter((x): x is number => x !== null));
   const lineitemsBefore = lineitemCount(before);
 
-  const form = buildStatusForm(conversationId);
-  assertStatusForm(form);
+  const form = build(conversationId);
+  guard(form);
   try {
-    checkAjax(await port.ajaxPost<AjaxEnvelope>(AJAX, form), "close_conversation");
+    checkAjax(await port.ajaxPost<AjaxEnvelope>(AJAX, form as Record<string, string>), tool);
   } catch (e) {
-    // Closed meanwhile (by a teammate): FreeScout says "Status already set". Report it as already closed.
+    // Set meanwhile (by a teammate): FreeScout says "Status already set". Report it as already set.
     if (!(e instanceof PermissionError) && e instanceof FreeScoutError && /status already set/i.test(e.message)) {
       const now = await getConversation(port, conversationId);
-      if (now.status_value === STATUS_CLOSED) return closedResult(now, before.status, false);
+      if (now.status_value === target) return { conv: now, previous: before.status, changed: false, concurrent: false };
     }
     throw e;
   }
@@ -1729,27 +1752,99 @@ export async function closeConversation(port: FreeScoutPort, conversationId: num
   const wrong = fresh.filter((t) => t.type !== "lineitem" && t.type !== "customer");
   if (wrong.length) {
     throw new FreeScoutError(
-      `DANGER: close_conversation created thread(s) ${wrong.map((t) => `${t.thread_id}:${t.type}`).join(", ")} on ` +
-        `conversation ${conversationId}; closing must only add a status line. A human must check this conversation in FreeScout immediately.`,
+      `DANGER: ${tool} created thread(s) ${wrong.map((t) => `${t.thread_id}:${t.type}`).join(", ")} on ` +
+        `conversation ${conversationId}; changing the status must only add a status line. A human must check this conversation in FreeScout immediately.`,
     );
   }
   if (after.assignee_id !== before.assignee_id) {
     throw new FreeScoutError(
-      `DANGER: after close_conversation the assignee of conversation ${conversationId} changed from ${before.assignee_id} ` +
-        `to ${after.assignee_id}. Closing never reassigns; a human must check this conversation in FreeScout.`,
+      `DANGER: after ${tool} the assignee of conversation ${conversationId} changed from ${before.assignee_id} ` +
+        `to ${after.assignee_id}. Changing the status never reassigns; a human must check this conversation in FreeScout.`,
     );
   }
-  if (after.status_value !== STATUS_CLOSED) {
+  if (after.status_value !== target) {
     throw new FreeScoutError(
-      `FreeScout accepted close_conversation but conversation ${conversationId} shows status ${after.status ?? after.status_value} ` +
+      `FreeScout accepted ${tool} but conversation ${conversationId} shows status ${after.status ?? after.status_value} ` +
         "afterwards. Check the conversation in the UI.",
     );
   }
-  const result = closedResult(after, before.status, true);
-  // Our close logs exactly one status line; more means a teammate changed status/assignee meanwhile.
-  if (lineitemCount(after) - lineitemsBefore > 1) {
+  // Our change logs exactly one status line; more means a teammate changed status/assignee meanwhile.
+  return { conv: after, previous: before.status, changed: true, concurrent: lineitemCount(after) - lineitemsBefore > 1 };
+}
+
+// ---------------------------------------------------------------------------------------------
+// set_status: conversation_change_status with status limited to Active (1), Pending (2) or Closed (3). Never Spam (4)
+// or 'not_spam', never a Spam conversation, never an assignee change.
+
+/** The statuses set_status may set, with FreeScout's values (Conversation::STATUS_ACTIVE/PENDING/CLOSED). */
+export const SET_STATUSES = { active: 1, pending: 2, closed: 3 } as const;
+export type SetStatus = keyof typeof SET_STATUSES;
+
+export type SetStatusForm = { action: "conversation_change_status"; conversation_id: string; status: "1" | "2" | "3" };
+
+/**
+ * Hard guard run right before the POST: exactly {action:'conversation_change_status', conversation_id, status} with
+ * status '1', '2' or '3'. Spam ('4'), 'not_spam', any other value, an array id or any extra key is refused.
+ */
+export function assertSetStatusForm(form: unknown): asserts form is SetStatusForm {
+  if (!isPlainObject(form)) throw new FreeScoutError("Refusing to send status form (not a plain object)");
+  const problems: string[] = [];
+  const keys = Object.keys(form);
+  for (const k of keys) if (!STATUS_FORM_KEYS.includes(k)) problems.push(`unexpected field ${k}`);
+  for (const k of STATUS_FORM_KEYS) if (!keys.includes(k)) problems.push(`${k} missing`);
+  if (form.action !== "conversation_change_status") problems.push("action is not 'conversation_change_status'");
+  if (form.status !== "1" && form.status !== "2" && form.status !== "3") problems.push("status is not '1', '2' or '3' (active, pending, closed)");
+  if (typeof form.conversation_id !== "string" || !/^[1-9]\d*$/.test(form.conversation_id) || !Number.isSafeInteger(Number(form.conversation_id))) {
+    problems.push("conversation_id is not a single positive integer string");
+  }
+  if (problems.length) throw new FreeScoutError(`Refusing to send status form (${problems.join(", ")})`);
+}
+
+export function buildSetStatusForm(conversationId: number, status: SetStatus): SetStatusForm {
+  if (!Object.prototype.hasOwnProperty.call(SET_STATUSES, status)) throw new FreeScoutError(`status must be active, pending or closed (got ${String(status)})`);
+  const form = { action: "conversation_change_status", conversation_id: String(conversationId), status: String(SET_STATUSES[status]) };
+  assertSetStatusForm(form);
+  return form;
+}
+
+export interface SetStatusResult {
+  conversation_id: number;
+  number: number | null;
+  previous_status: string | null;
+  status: SetStatus;
+  already_set: boolean;
+  changed: boolean;
+  assignee_id: number | null;
+  assignee: string | null;
+  thread_count: number;
+  /** Set (true) only when more than our one status line was logged during the call. */
+  concurrent_change_detected?: true;
+  warning?: string;
+}
+
+/**
+ * Set one conversation's status to active, pending or closed. Never sets Spam, refuses Spam and unsent draft
+ * conversations, never changes the assignee, never emails the customer (FreeScout's ConversationStatusChanged only
+ * notifies users). Already in that status: returns without posting.
+ */
+export async function setConversationStatus(port: FreeScoutPort, conversationId: number, status: SetStatus): Promise<SetStatusResult> {
+  if (!isPosInt(conversationId)) throw new FreeScoutError(`conversation_id must be a positive integer (got ${String(conversationId)})`);
+  if (!Object.prototype.hasOwnProperty.call(SET_STATUSES, status)) throw new FreeScoutError(`status must be active, pending or closed (got ${String(status)})`);
+  const r = await changeStatus(port, conversationId, SET_STATUSES[status], "set_status", "change the status of", (id) => buildSetStatusForm(id, status), assertSetStatusForm);
+  const result: SetStatusResult = {
+    conversation_id: r.conv.id,
+    number: r.conv.number,
+    previous_status: r.previous,
+    status,
+    already_set: !r.changed,
+    changed: r.changed,
+    assignee_id: r.conv.assignee_id,
+    assignee: r.conv.assignee,
+    thread_count: r.conv.threads.length,
+  };
+  if (r.concurrent) {
     result.concurrent_change_detected = true;
-    result.warning = concurrentChangeWarning(conversationId, "close");
+    result.warning = concurrentChangeWarning(conversationId, "status change");
   }
   return result;
 }

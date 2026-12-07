@@ -22,4 +22,6 @@ export interface ToolContext {
   createSend?: boolean;
   /** FREESCOUT_MOVE_ENABLED (server environment only): move_conversation is registered unless this is false. Absent = on. */
   moveEnabled?: boolean;
+  /** FREESCOUT_STATUS_ENABLED (server environment only): set_status is registered unless this is false. Absent = on. */
+  statusEnabled?: boolean;
 }

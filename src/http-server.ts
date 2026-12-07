@@ -64,6 +64,8 @@ export interface HttpServerOptions {
   createSend?: boolean;
   /** Parsed FREESCOUT_MOVE_ENABLED from the server environment (default: on, so move_conversation is registered). */
   moveEnabled?: boolean;
+  /** Parsed FREESCOUT_STATUS_ENABLED from the server environment (default: on, so set_status is registered). */
+  statusEnabled?: boolean;
   fetchImpl?: typeof fetch;
   logger?: Logger;
   now?: () => number;
@@ -123,6 +125,7 @@ export function createMcpHttpServer(opts: HttpServerOptions): McpHttpServer {
   });
   const createSend = opts.createSend === true && reply.enabled;
   const moveEnabled = opts.moveEnabled !== false;
+  const statusEnabled = opts.statusEnabled !== false;
   let pending = 0;
 
   const forget = (id: string, why: string): Entry | undefined => {
@@ -163,7 +166,7 @@ export function createMcpHttpServer(opts: HttpServerOptions): McpHttpServer {
       now,
     });
     const server = new McpServer({ name: "freescout-mcp", version: VERSION });
-    registerTools(server, { client: new FreeScoutClient(session), forwardAllow, statsDelayMs: opts.statsDelayMs, reply, createSend, moveEnabled });
+    registerTools(server, { client: new FreeScoutClient(session), forwardAllow, statsDelayMs: opts.statsDelayMs, reply, createSend, moveEnabled, statusEnabled });
     const transport: StreamableHTTPServerTransport = new StreamableHTTPServerTransport({
       sessionIdGenerator: () => randomUUID(),
       enableJsonResponse: true,

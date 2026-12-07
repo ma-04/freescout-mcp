@@ -25,7 +25,7 @@ Legend: effort S/M/L (hours of agent work), risk = what a bug could do in produc
 | # | Item | How | Effort | Risk | Guard |
 |---|---|---|---|---|---|
 | 2.1 | `assign_conversation` / `unassign` | FreeScout `conversation_change_user` ajax (capture on the demo); user id must come from `list_assignees`; refuse drafts/spam | M | wrong assignee (visible, reversible) | pinned `action`, user id validated against the dropdown, after-state check |
-| 2.2 | `set_pending` / `reopen` | `conversation_change_status` with 2 (pending) or 1 (active); separate tools with separate pinned forms so `close_conversation` stays 3-only | M | reopening a closed ticket notifies the team | one tool per status value; red-team count updated deliberately |
+| 2.2 | ~~`set_pending` / `reopen`~~ **done 2026-12-07 as `set_status`** (#16) | One tool, `conversation_change_status` with 1/2/3 and its own pinned form (`assertSetStatusForm`); `close_conversation` stays 3-only | M | reopening a closed ticket notifies the team | Spam refused both ways; red-team count updated deliberately |
 | 2.3 | `save_draft` from a saved reply | `saved_reply_id` on `save_draft` (core carries it on the thread, §4.7); body fetched via the Saved Replies module ajax | S | none (draft only; human sends) | existing draft guard |
 | 2.4 | `star_conversation`, `follow_conversation` | Capture the ajax actions on the demo | S | none | pinned |
 | 2.5 | `move_conversation` | `GET /conversation/ajax-html/move_conv` + its POST; target mailbox must be one the agent can view | M | ticket disappears from a team's view | mailbox id validated, after-state check |

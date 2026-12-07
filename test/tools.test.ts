@@ -61,6 +61,7 @@ describe("tool registry", () => {
         "satisfaction_report",
         "save_draft",
         "search_conversations",
+        "set_status",
         "ticket_volume",
         "time_tracking_report",
         "waiting_conversations",
@@ -68,7 +69,8 @@ describe("tool registry", () => {
       ].sort(),
     );
     // Boundary (2026-10-26): no customer reply/send tool, nothing that assigns or reopens. Without
-    // FREESCOUT_FORWARD_ALLOW there is no forward tool either; the only status tool is close_conversation.
+    // FREESCOUT_FORWARD_ALLOW there is no forward tool either. Status tools: close_conversation and (2026-12-07, on by
+    // default, FREESCOUT_STATUS_ENABLED=0 removes it) set_status, which can reopen (active/pending) but never sets Spam.
     // list_assignees is the one name matching /assign/: a read-only lookup of users for search filters.
     expect(tools.filter((t) => /reply|send|assign|reopen|forward/i.test(t.name)).map((t) => t.name)).toEqual(["list_assignees"]);
     // Search-derived statistics (2026-10-28) are read-only.
@@ -76,7 +78,7 @@ describe("tool registry", () => {
     for (const n of ["get_original_email", "list_assignees", "ticket_volume", "search_conversations", "list_report_users", "productivity_report", "satisfaction_report", "agent_stats", "conversations_report", "time_tracking_report", "waiting_conversations", "customer_history"]) {
       expect(tools.find((t) => t.name === n)!.annotations?.readOnlyHint).toBe(true);
     }
-    expect(tools.filter((t) => /status|close|open/i.test(t.name)).map((t) => t.name)).toEqual(["close_conversation"]);
+    expect(tools.filter((t) => /status|close|open/i.test(t.name)).map((t) => t.name)).toEqual(["close_conversation", "set_status"]);
     const closeTool = tools.find((t) => t.name === "close_conversation")!;
     expect(Object.keys(closeTool.inputSchema.properties ?? {})).toEqual(["conversation_id"]);
     expect(closeTool.annotations).toMatchObject({ readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true });

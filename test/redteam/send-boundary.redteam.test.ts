@@ -226,7 +226,9 @@ describe("RT: close/forward guards", () => {
     const src = srcCode();
     // Value literals (`key: "v",`), not type declarations (`key: "v";`).
     expect(src).not.toMatch(/conversation_change_user|not_spam|bulk_conversation|change_customer|undo-reply/);
-    expect(src.match(/action: "conversation_change_status",/g)).toHaveLength(1); // buildStatusForm only
+    // buildStatusForm (close, status pinned to "3") + buildSetStatusForm (set_status, 2026-12-07; status 1/2/3 only,
+    // assertSetStatusForm refuses "4" and "not_spam"; see "RT: set_status" below).
+    expect(src.match(/action: "conversation_change_status",/g)).toHaveLength(2);
     expect(src.match(/subtype: "1",/g)).toHaveLength(1); // buildForwardForm only
     // buildNoteForm + buildForwardForm + buildReplyForm (customer reply, gated, 2026-11-07; see "RT: send_reply" below)
     // + buildCreateSendForm (new conversation, gated by FREESCOUT_CREATE_SEND, 2026-11-10; see "RT: create_conversation")
@@ -280,7 +282,7 @@ describe("RT: the one Reports POST (/reports/ajax) only ever computes a report",
     expect(src.match(/\.ajaxPost\s*(?:<[^()]*>)?\(/g)).toHaveLength(16); // + the client passthrough
     expect(src.match(/action: "report",/g)).toHaveLength(1); // buildReportForm only
     expect(src.match(/action: "send_reply",/g)).toHaveLength(4);
-    expect(src.match(/action: "conversation_change_status",/g)).toHaveLength(1);
+    expect(src.match(/action: "conversation_change_status",/g)).toHaveLength(2); // close + set_status
   });
 
   it("source scan: the tags/ajax remove action is built only by buildTagRemoveForm, and its POST is guarded", () => {

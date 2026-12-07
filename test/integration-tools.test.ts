@@ -199,7 +199,30 @@ describe.skipIf(!enabled)("live tools as the restricted agent", () => {
   it("writes on Billing conversation 10 are refused", async () => {
     await expect(ops.addNote(c, 10, "should not work")).rejects.toBeInstanceOf(PermissionError);
     await expect(ops.saveDraft(c, 10, "should not work")).rejects.toBeInstanceOf(PermissionError);
+    await expect(ops.setConversationStatus(c, 10, "pending")).rejects.toBeInstanceOf(PermissionError);
   }, 60_000);
+
+  it("set_status on conversation 3 (seeded pending, agent's): pending -> active -> closed -> pending, assignee kept, only status lines", async () => {
+    const before = await ops.getConversation(c, 3);
+    expect(before.status).toBe("pending");
+    try {
+      expect(await ops.setConversationStatus(c, 3, "pending")).toMatchObject({ already_set: true, changed: false });
+      for (const [from, to] of [["pending", "active"], ["active", "closed"], ["closed", "pending"]] as const) {
+        const r = await ops.setConversationStatus(c, 3, to);
+        expect(r).toMatchObject({ previous_status: from, status: to, changed: true, assignee_id: before.assignee_id });
+        expect(r.concurrent_change_detected).toBeUndefined();
+      }
+      const after = await ops.getConversation(c, 3);
+      expect(after.status).toBe("pending");
+      expect(after.assignee_id).toBe(before.assignee_id);
+      const added = after.threads.slice(before.threads.length);
+      expect(added.map((t) => t.type)).toEqual(["lineitem", "lineitem", "lineitem"]);
+      if (sshHost) expect(sql("select count(*) from send_logs where customer_id is not null;")).toEqual([["0"]]);
+    } finally {
+      const now = await ops.getConversation(c, 3);
+      if (now.status !== "pending") await ops.setConversationStatus(c, 3, "pending");
+    }
+  }, 120_000);
 });
 
 describe.skipIf(!replyLive)("live send_reply as the restricted agent (sends email; demo only)", () => {
