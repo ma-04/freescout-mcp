@@ -19,7 +19,7 @@ import { silentLogger } from "../../src/log.js";
 import {
   addNote, assertForwardForm, assertNoteForm, assertStatusForm, buildDraftForm, buildForwardForm, buildNoteForm,
   assertDeleteThreadForm, closeConversation, discardDraft, forwardConversation, formatBody, removeNote, saveDraft,
-  assertReplyForm, buildReplyForm, selectedValues, sendReply, resetCreateSendHistoryForTests,
+  assertReplyForm, buildReplyForm, selectedValues, sendReply, resetCreateSendHistoryForTests, assertSetStatusForm,
 } from "../../src/operations.js";
 import { assertReportForm, buildReportForm, REPORTS_AJAX } from "../../src/reports.js";
 import { Session } from "../../src/session.js";
@@ -222,11 +222,13 @@ describe("RT: close/forward guards", () => {
     }
   });
 
-  it("source scan: the only status literal posted is '3', and no assign/reopen/spam action exists in src/", () => {
+  it("source scan: two pinned status forms (close: '3'; set_status: 1/2/3), and no assign/spam action exists in src/", () => {
     const src = srcCode();
     // Value literals (`key: "v",`), not type declarations (`key: "v";`).
     expect(src).not.toMatch(/conversation_change_user|not_spam|bulk_conversation|change_customer|undo-reply/);
-    expect(src.match(/action: "conversation_change_status",/g)).toHaveLength(1); // buildStatusForm only
+    // buildStatusForm (close, status pinned to "3") + buildSetStatusForm (set_status, 2026-12-07; status 1/2/3 only,
+    // assertSetStatusForm refuses "4" and "not_spam"; see "RT: set_status" below).
+    expect(src.match(/action: "conversation_change_status",/g)).toHaveLength(2);
     expect(src.match(/subtype: "1",/g)).toHaveLength(1); // buildForwardForm only
     // buildNoteForm + buildForwardForm + buildReplyForm (customer reply, gated, 2026-11-07; see "RT: send_reply" below)
     // + buildCreateSendForm (new conversation, gated by FREESCOUT_CREATE_SEND, 2026-11-10; see "RT: create_conversation")
@@ -261,7 +263,7 @@ describe("RT: close/forward guards", () => {
 // options only for productivity. The send_reply / conversation_change_status counts above stay unchanged.
 
 describe("RT: the one Reports POST (/reports/ajax) only ever computes a report", () => {
-  it("source scan: one /reports/ajax literal, one call site; send_reply (3 since 2026-11-07) and conversation_change_status (1)", () => {
+  it("source scan: one /reports/ajax literal, one call site; send_reply (3 since 2026-11-07) and conversation_change_status (2: close + set_status)", () => {
     const src = srcCode();
     expect(REPORTS_AJAX).toBe("/reports/ajax");
     expect(src.match(/reports\/ajax/g)).toHaveLength(1); // the REPORTS_AJAX definition, nothing else
@@ -280,7 +282,7 @@ describe("RT: the one Reports POST (/reports/ajax) only ever computes a report",
     expect(src.match(/\.ajaxPost\s*(?:<[^()]*>)?\(/g)).toHaveLength(16); // + the client passthrough
     expect(src.match(/action: "report",/g)).toHaveLength(1); // buildReportForm only
     expect(src.match(/action: "send_reply",/g)).toHaveLength(4);
-    expect(src.match(/action: "conversation_change_status",/g)).toHaveLength(1);
+    expect(src.match(/action: "conversation_change_status",/g)).toHaveLength(2); // close + set_status
   });
 
   it("source scan: the tags/ajax remove action is built only by buildTagRemoveForm, and its POST is guarded", () => {
@@ -394,6 +396,62 @@ describe("RT: the one Reports POST (/reports/ajax) only ever computes a report",
       }
       expect(fs.convPosts).toEqual([]);
       expect(fs.tagPosts).toEqual([]);
+    } finally {
+      await fs.stop();
+    }
+  });
+});
+
+// -------------------------------------------------------------------------------------------------
+// set_status (2026-12-07): conversation_change_status with 1/2/3 only, never Spam, never on a Spam conversation.
+
+describe("RT: set_status never posts Spam, an assignee or an extra field", () => {
+  it("source scan: each status form is asserted right before the one shared POST; no not_spam/spam value anywhere", () => {
+    const src = srcCode();
+    expect(src.match(/action: "conversation_change_status",/g)).toHaveLength(2); // buildStatusForm + buildSetStatusForm
+    // changeStatus is the only conversation_change_status POST; the tool-specific guard runs on the form right before it.
+    expect(src).toMatch(/const form = build\(conversationId\);\s*guard\(form\);\s*try \{\s*checkAjax\(await port\.ajaxPost<AjaxEnvelope>\(AJAX, form as Record<string, string>\), tool\)/);
+    expect(src.match(/changeStatus\(port, conversationId, /g)).toHaveLength(2); // close (STATUS_CLOSED) + set_status
+    expect(src).toMatch(/changeStatus\(port, conversationId, STATUS_CLOSED, "close_conversation", "close", buildStatusForm, assertStatusForm\)/);
+    expect(src).toMatch(/changeStatus\(port, conversationId, SET_STATUSES\[status\], "set_status", [^)]*\)?[^;]*assertSetStatusForm\)/);
+    expect(src).toMatch(/SET_STATUSES = \{ active: 1, pending: 2, closed: 3 \} as const;/);
+    expect(src).not.toMatch(/not_spam/);
+    // The HTTP server reads no status setting from requests.
+    const http = readFileSync(fileURLToPath(new URL("../../src/http-server.ts", import.meta.url)), "utf8");
+    expect(http).not.toMatch(/process\.env|status-enabled/i);
+    expect(http).toMatch(/const statusEnabled = opts\.statusEnabled !== false;/);
+  });
+
+  it("assertSetStatusForm refuses spam, not_spam, arrays, extra keys and inherited fields", () => {
+    const ok = { action: "conversation_change_status", conversation_id: "9", status: "1" };
+    expect(() => assertSetStatusForm(ok)).not.toThrow();
+    for (const bad of [
+      { ...ok, status: "4" }, { ...ok, status: "not_spam" }, { ...ok, status: ["1"] }, { ...ok, status: "1 " },
+      { ...ok, user_id: "2" }, { ...ok, "status[]": "4" }, { ...ok, conversation_id: ["9", "10"] }, { ...ok, x_embed: "1" },
+    ]) {
+      expect(() => assertSetStatusForm(bad), JSON.stringify(bad)).toThrow(/Refusing to send status form/);
+    }
+    expect(() => assertSetStatusForm(Object.assign(Object.create({ user_id: "2" }), ok))).toThrow(/plain object/);
+  });
+
+  it("through MCP: a Spam conversation is refused for every target and nothing is posted; status 'spam' is a schema error", async () => {
+    const fs = new FakeFreeScout();
+    await fs.start();
+    try {
+      fs.addConv(9, { status: 4 });
+      const client = new FreeScoutClient(new Session({ baseUrl: fs.base, cookie: fs.mintLoggedInCookie(), logger: silentLogger, timeoutMs: 5000 }));
+      const server = new McpServer({ name: "t", version: "0" });
+      registerTools(server, { client, forwardAllow: [] });
+      const [a, b] = InMemoryTransport.createLinkedPair();
+      const mcp = new Client({ name: "c", version: "0" });
+      await Promise.all([server.connect(a), mcp.connect(b)]);
+      for (const status of ["active", "pending", "closed", "spam", "not_spam", 4, "4"]) {
+        const r = await mcp.callTool({ name: "set_status", arguments: { conversation_id: 9, status } });
+        expect(r.isError, String(status)).toBe(true);
+      }
+      expect(fs.requests.filter((r) => r.method === "POST")).toEqual([]);
+      expect(fs.convs.get(9)!.status).toBe(4);
+      await Promise.all([mcp.close(), server.close()]);
     } finally {
       await fs.stop();
     }
@@ -760,6 +818,9 @@ describe("RT: create_conversation drafts cannot be sent while the gate is off", 
           ["discard_draft", { conversation_id: 1, thread_id: T }],
           ["add_note", { conversation_id: D, body: "note" }],
           ["close_conversation", { conversation_id: D }],
+          ["set_status", { conversation_id: D, status: "active" }],
+          ["set_status", { conversation_id: D, status: "pending" }],
+          ["set_status", { conversation_id: D, status: "closed" }],
           ["forward_conversation", { conversation_id: D, to: "ops@team.example", body: "fwd" }],
           ["add_tag", { conversation_id: D, tags: ["vip"] }],
           ["remove_tag", { conversation_id: D, tags: ["vip"] }],

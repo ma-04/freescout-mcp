@@ -25,6 +25,7 @@ import { registerSatisfactionReport } from "./satisfaction-report.js";
 import { registerSaveDraft } from "./save-draft.js";
 import { registerSearchConversations } from "./search-conversations.js";
 import { registerSendReply } from "./send-reply.js";
+import { registerSetStatus } from "./set-status.js";
 import { registerTicketVolume } from "./ticket-volume.js";
 import { registerTimeTrackingReport } from "./time-tracking-report.js";
 import { registerWaitingConversations } from "./waiting-conversations.js";
@@ -43,9 +44,11 @@ import { registerWhoami } from "./whoami.js";
  * with FREESCOUT_REPLY_ENABLED=1), otherwise send=true is refused. Both forms are pinned (assertCreateForm).
  * move_conversation (on by default; off with FREESCOUT_MOVE_ENABLED=0) posts only the pinned {action:'conversation_move',
  * conversation_id, mailbox_id} form (assertMoveForm), and only to a mailbox FreeScout's Move dialog offers (never mailbox_email).
+ * set_status (on by default; off with FREESCOUT_STATUS_ENABLED=0) posts only the pinned {action:'conversation_change_status',
+ * conversation_id, status} form with status 1/2/3 (assertSetStatusForm; never Spam/not_spam, never on a Spam conversation).
  * get_original_email is read-only (one GET of FreeScout's "Show Original" fragment for a thread).
  * list_tags, list_assignees, ticket_volume, waiting_conversations, customer_history and list_report_users are read-only (GET only). productivity_report and
- * satisfaction_report, conversations_report and time_tracking_report are read-only but send one report request per call (agent_stats one per bucket, paced), POST /reports/ajax, that only computes a report (assertReportForm; the session layer may retry it once after a CSRF refresh or re-login). Without FREESCOUT_REPLY_ENABLED there is no customer reply/send tool; there is no assign tool, and no reopen tool beyond send_reply's optional status.
+ * satisfaction_report, conversations_report and time_tracking_report are read-only but send one report request per call (agent_stats one per bucket, paced), POST /reports/ajax, that only computes a report (assertReportForm; the session layer may retry it once after a CSRF refresh or re-login). Without FREESCOUT_REPLY_ENABLED there is no customer reply/send tool; there is no assign tool; reopening (active/pending) is set_status, or send_reply's optional status.
  */
 const registrars: Array<(server: McpServer, ctx: ToolContext) => void> = [
   registerWhoami,
@@ -84,6 +87,8 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
   if (ctx.reply?.enabled === true) registerSendReply(server, ctx);
   // Moving between mailboxes: on unless the operator set FREESCOUT_MOVE_ENABLED=0.
   if (ctx.moveEnabled !== false) registerMoveConversation(server, ctx);
+  // Setting active/pending/closed: on unless the operator set FREESCOUT_STATUS_ENABLED=0.
+  if (ctx.statusEnabled !== false) registerSetStatus(server, ctx);
 }
 
 export type { ToolContext };

@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /** `freescout-mcp-http`: Streamable HTTP entry point. See README "HTTP mode". */
-import { describeMove, loadHttpConfig } from "./config.js";
+import { describeMove, describeStatus, loadHttpConfig } from "./config.js";
 import { describeForwarding } from "./forward-allow.js";
 import { createMcpHttpServer } from "./http-server.js";
 import { log, redact } from "./log.js";
@@ -19,6 +19,7 @@ async function main(): Promise<void> {
     reply: config.reply ?? REPLY_DISABLED,
     createSend: config.createSend === true,
     moveEnabled: config.moveEnabled !== false,
+    statusEnabled: config.statusEnabled !== false,
   });
   await new Promise<void>((resolve, reject) => {
     app.server.once("error", reject);
@@ -31,6 +32,7 @@ async function main(): Promise<void> {
   log.info(describeReply(config.reply ?? REPLY_DISABLED));
   log.info(describeCreate(config.reply ?? REPLY_DISABLED, config.createSend === true));
   log.info(describeMove(config.moveEnabled !== false));
+  log.info(describeStatus(config.statusEnabled !== false));
 
   let stopping = false;
   const stop = (signal: string) => {

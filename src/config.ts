@@ -32,6 +32,8 @@ export interface BaseConfig {
   createSend?: boolean;
   /** FREESCOUT_MOVE_ENABLED, parsed: move_conversation is registered unless this is false. Default on. Optional (= on). */
   moveEnabled?: boolean;
+  /** FREESCOUT_STATUS_ENABLED, parsed: set_status is registered unless this is false. Default on. Optional (= on). */
+  statusEnabled?: boolean;
 }
 
 /** stdio mode: one FreeScout identity, taken from the environment. */
@@ -85,6 +87,7 @@ export function loadBaseConfig(env: NodeJS.ProcessEnv = process.env): BaseConfig
     reply,
     createSend: loadCreateSend(env, reply),
     moveEnabled: parseMoveEnabled(env),
+    statusEnabled: parseStatusEnabled(env),
   };
 }
 
@@ -93,11 +96,20 @@ export function loadBaseConfig(env: NodeJS.ProcessEnv = process.env): BaseConfig
  * not. Anything else (case-insensitive) throws, so a typo cannot be mistaken for either state.
  */
 export function parseMoveEnabled(env: { FREESCOUT_MOVE_ENABLED?: string }): boolean {
-  const raw = (env.FREESCOUT_MOVE_ENABLED ?? "").trim();
+  return parseOnByDefault("FREESCOUT_MOVE_ENABLED", env.FREESCOUT_MOVE_ENABLED, "move_conversation");
+}
+
+/** FREESCOUT_STATUS_ENABLED: same rules as FREESCOUT_MOVE_ENABLED, for set_status (on by default). */
+export function parseStatusEnabled(env: { FREESCOUT_STATUS_ENABLED?: string }): boolean {
+  return parseOnByDefault("FREESCOUT_STATUS_ENABLED", env.FREESCOUT_STATUS_ENABLED, "set_status");
+}
+
+function parseOnByDefault(name: string, value: string | undefined, tool: string): boolean {
+  const raw = (value ?? "").trim();
   if (!raw || /^(1|true)$/i.test(raw)) return true;
   if (/^(0|false)$/i.test(raw)) return false;
   throw new Error(
-    `FREESCOUT_MOVE_ENABLED: invalid value ${JSON.stringify(raw)}. Set it to 0 (or false) to disable move_conversation; ` +
+    `${name}: invalid value ${JSON.stringify(raw)}. Set it to 0 (or false) to disable ${tool}; ` +
       "leave it unset (or 1/true) to keep it enabled.",
   );
 }
@@ -105,6 +117,11 @@ export function parseMoveEnabled(env: { FREESCOUT_MOVE_ENABLED?: string }): bool
 /** One line for the startup log. */
 export function describeMove(enabled: boolean): string {
   return enabled ? "move_conversation enabled (FREESCOUT_MOVE_ENABLED=0 disables it)" : "move_conversation disabled (FREESCOUT_MOVE_ENABLED=0)";
+}
+
+/** One line for the startup log. */
+export function describeStatus(enabled: boolean): string {
+  return enabled ? "set_status enabled (FREESCOUT_STATUS_ENABLED=0 disables it)" : "set_status disabled (FREESCOUT_STATUS_ENABLED=0)";
 }
 
 function loadReplyGate(env: NodeJS.ProcessEnv): ReplyGate {

@@ -17,6 +17,11 @@ see "remove_note" at the end).
 > off, no path can get a draft conversation this MCP created emailed. See "create_conversation (2026-11-10)" at the end.
 > Not yet exercised live by a red-team pass.
 
+> **Scope change 2026-12-07 (user decision):** `set_status` is on by default (`FREESCOUT_STATUS_ENABLED=0` removes it),
+> so "nothing can reopen or mark pending" no longer holds. Replacement invariant: the only status POSTs are
+> `close_conversation`'s pinned status `3` form and `set_status`'s pinned form with status `1`/`2`/`3`; never `4` or
+> `not_spam`, never on a Spam conversation, never an assignee field.
+
 > **Scope change 2026-12-01 (user decision):** `move_conversation` is on by default (`FREESCOUT_MOVE_ENABLED=0` removes
 > it), so "never ... `conversation_move`" no longer holds. The replacement invariant: the only move POST is the pinned
 > `{action, conversation_id, mailbox_id}` form to a mailbox FreeScout's own Move dialog offers this account, never
