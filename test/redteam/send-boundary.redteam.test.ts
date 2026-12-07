@@ -403,11 +403,7 @@ describe("RT: the one Reports POST (/reports/ajax) only ever computes a report",
 });
 
 // -------------------------------------------------------------------------------------------------
-// remove_note (2026-11-04). DELIBERATE amendment: `delete_thread` moves out of the NEVER list (docs §5.3/§5.6). FreeScout
-// deletes by thread id alone (no conversation id) and itself only allows the user's own notes; the MCP additionally
-// refuses before posting anything that is not the logged-in agent's own plain (non-forward) note on the named
-// conversation. Exactly one `delete_thread` literal exists in src/, in buildDeleteThreadForm, and its single POST is
-// guarded by assertDeleteThreadForm. Every other destructive conversation action stays absent.
+// set_status (2026-12-07): conversation_change_status with 1/2/3 only, never Spam, never on a Spam conversation.
 
 describe("RT: set_status never posts Spam, an assignee or an extra field", () => {
   it("source scan: each status form is asserted right before the one shared POST; no not_spam/spam value anywhere", () => {
@@ -461,6 +457,13 @@ describe("RT: set_status never posts Spam, an assignee or an extra field", () =>
     }
   });
 });
+
+// -------------------------------------------------------------------------------------------------
+// remove_note (2026-11-04). DELIBERATE amendment: `delete_thread` moves out of the NEVER list (docs §5.3/§5.6). FreeScout
+// deletes by thread id alone (no conversation id) and itself only allows the user's own notes; the MCP additionally
+// refuses before posting anything that is not the logged-in agent's own plain (non-forward) note on the named
+// conversation. Exactly one `delete_thread` literal exists in src/, in buildDeleteThreadForm, and its single POST is
+// guarded by assertDeleteThreadForm. Every other destructive conversation action stays absent.
 
 describe("RT: the one delete_thread POST only ever deletes the agent's own plain note", () => {
   it("source scan: one delete_thread literal, one guarded call site; no other delete/edit/bulk action in src/", () => {
