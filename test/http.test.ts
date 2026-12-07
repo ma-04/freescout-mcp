@@ -229,6 +229,17 @@ describe("HTTP transport: sessions", () => {
     expect(names).toContain("close_conversation");
   });
 
+  it("set_status is on by default and off with statusEnabled:false; no header can enable it", async () => {
+    const hdr = { "X-FreeScout-Cookie": fs.mintLoggedInCookie(), "X-FreeScout-Status-Enabled": "1" };
+    let names = (await (await connect(hdr)).client.listTools()).tools.map((t) => t.name);
+    expect(names).toContain("set_status");
+    await app.close();
+    await start({ statusEnabled: false });
+    names = (await (await connect(hdr)).client.listTools()).tools.map((t) => t.name);
+    expect(names).not.toContain("set_status");
+    expect(names).toContain("close_conversation");
+  });
+
   it("forward_conversation exists only when the server was started with an allow-list; no header can enable it", async () => {
     const hdr = { "X-FreeScout-Cookie": fs.mintLoggedInCookie(), "X-FreeScout-Forward-Allow": "@evil.example", "X-Forward-Allow": "@evil.example" };
     let names = (await (await connect(hdr)).client.listTools()).tools.map((t) => t.name);
